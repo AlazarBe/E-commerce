@@ -10,33 +10,38 @@ import OrderProvider from "./contexts/OrderContext.jsx";
 import ProductProvider from "./contexts/ProductContext.jsx";
 import AuthProvider from "./contexts/AuthContext.jsx";
 import QuestionProvider from "./contexts/QuestionContext.jsx";
+import StoreSettingsProvider from "./contexts/StoreSettingsContext.jsx";
+import ThemeProvider from "./contexts/ThemeProvider.jsx";
 
 import "./index.css";
 import App from "./App.jsx";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
-    <BrowserRouter>
-      <AuthProvider>
-        <ProductProvider>
-          <CartProvider>
-            <ReviewProvider>
-              <WishListProvider>
-                <ComparisonProvider>
-                  <RecentlyViewedProvider>
-                    <QuestionProvider>
-                      <OrderProvider>
-                        <App />
-                      </OrderProvider>
-                    </QuestionProvider>
-
-                  </RecentlyViewedProvider>
-                </ComparisonProvider>
-              </WishListProvider>
-            </ReviewProvider>
-          </CartProvider>
-        </ProductProvider>
-      </AuthProvider>
-    </BrowserRouter>
+    <ThemeProvider>
+      <BrowserRouter>
+        <StoreSettingsProvider>
+          <AuthProvider>
+            <ProductProvider>
+              <CartProvider>
+                <ReviewProvider>
+                  <WishListProvider>
+                    <ComparisonProvider>
+                      <RecentlyViewedProvider>
+                        <QuestionProvider>
+                          <OrderProvider>
+                            <App />
+                          </OrderProvider>
+                        </QuestionProvider>
+                      </RecentlyViewedProvider>
+                    </ComparisonProvider>
+                  </WishListProvider>
+                </ReviewProvider>
+              </CartProvider>
+            </ProductProvider>
+          </AuthProvider>
+        </StoreSettingsProvider>
+      </BrowserRouter>
+    </ThemeProvider>
   </StrictMode>,
 );

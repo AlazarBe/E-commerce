@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try {
+        const savedTheme = localStorage.getItem("ecommerce-theme");
+        document.documentElement.dataset.theme =
+          savedTheme === "dark" ? "dark" : "light";
+      } catch (error) {
+        console.error("Could not restore the saved theme preference.", error);
+        document.documentElement.dataset.theme = "light";
+      }
+    </script>
     <title>e-commerce</title>
   </head>
   <body>

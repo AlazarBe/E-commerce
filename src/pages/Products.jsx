@@ -1,19 +1,60 @@
 
 
 import { Link } from "react-router-dom";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { CartContext } from "../contexts/cartContext";
 import { ReviewContext } from "../contexts/reviewContext";
 import { WishListContext } from "../contexts/wishListContext";
 import { ComparisonContext } from "../contexts/comparisonContext";
 import { ProductContext } from "../contexts/productContext";
-function Products() {
+import { StoreSettingsContext } from "../contexts/storeSettingsContext";
+import {
+  computeProductStock,
+  getSafeImage,
+  hasProductVariants,
+} from "../utils/variantUtils";
+import {
+  buildReviewStatsMap,
+  getProductPricing,
+  getProductRatingStats,
+} from "../utils/recommendationUtils";
+import { formatStoreCurrency } from "../utils/storeSettingsUtils";
+
+function Products({ routeSearch } = {}) {
   const { products } = useContext(ProductContext);
+  const { settings } = useContext(StoreSettingsContext);
   const { addToCart } = useContext(CartContext);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All");
+  const categories = [
+    ...new Set(
+      (Array.isArray(products) ? products : [])
+        .map((product) =>
+          typeof product.category === "string" ? product.category.trim() : "",
+        )
+        .filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+  const [searchTerm, setSearchTerm] = useState(() => {
+    const search =
+      routeSearch ??
+      (typeof window === "undefined" ? "" : window.location?.search || "");
+    return new URLSearchParams(search).get("search") || "";
+  });
+  const [selectedCategory, setSelectedCategory] = useState(() => {
+    const search =
+      routeSearch ??
+      (typeof window === "undefined" ? "" : window.location?.search || "");
+    const requestedCategory =
+      new URLSearchParams(search).get("category") || "All";
+    return requestedCategory === "All" || categories.includes(requestedCategory)
+      ? requestedCategory
+      : "All";
+  });
   const [sortOrder, setSortOrder] = useState("default");
   const { allReviews } = useContext(ReviewContext);
+  const reviewStatsMap = useMemo(
+    () => buildReviewStatsMap(allReviews),
+    [allReviews]
+  );
   const { addToWishList, removeFromWishList, isInWishList } =
     useContext(WishListContext);
 
@@ -36,57 +77,72 @@ function Products() {
   const filteredProducts = products.filter((product) => {
     const matchesSearch =
       product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      product.category.toLowerCase().includes(searchTerm.toLowerCase());
+      (typeof product.category === "string" &&
+        product.category.toLowerCase().includes(searchTerm.toLowerCase()));
     const matchesCategory =
       selectedCategory === "All" || product.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
 
-  const sortedProducts = [...filteredProducts].sort((a, b) => {
-    if (sortOrder === "name") {
-      return a.name.localeCompare(b.name);
-    }
-    if (sortOrder === "low-high") {
-      return a.price - b.price;
-    }
-    if (sortOrder === "high-low") {
-      return b.price - a.price;
-    }
-  });
+  const sortedProducts =
+    sortOrder === "default"
+      ? filteredProducts
+      : [...filteredProducts].sort((a, b) => {
+          if (sortOrder === "name") {
+            return a.name.localeCompare(b.name);
+          }
+          if (sortOrder === "low-high") {
+            return a.price - b.price;
+          }
+          if (sortOrder === "high-low") {
+            return b.price - a.price;
+          }
+          return 0;
+        });
   return (
-    <div className="products-page">
-      <h1>Our Products</h1>
-      <p>Explore our collection of products.</p>
+    <main className="mx-auto w-full max-w-[1200px] px-4 py-10 sm:px-6 lg:px-8">
+      <h1 className="text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">Our Products</h1>
+      <p className="mt-2 text-slate-500">Explore our collection of products.</p>
+      <p className="mt-3 text-sm font-semibold text-slate-600" aria-live="polite">
+        Products selected for comparison: {compareList.length}/3
+      </p>
 
-      <div className="search-container">
+      <div className="mt-8">
         <input
-          type="text"
+          type="search"
+          aria-label="Search products"
           placeholder="Search Products..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
+          className="h-12 w-full rounded-xl border border-slate-200 bg-white px-4 text-sm shadow-sm outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
         />
       </div>
-      <div className="category-filters">
-        {["All", "Electronics", "Fashion", "Accessories", "Home & Living"].map(
-          (category) => (
+      <div className="mt-4 flex flex-wrap gap-2" aria-label="Filter products by category">
+        {["All", ...categories].map((category) => (
             <button
               key={category}
-              className={selectedCategory === category ? "active" : ""}
+              type="button"
+              aria-pressed={selectedCategory === category}
+              className={`rounded-full border px-4 py-2 text-sm font-bold transition ${
+                selectedCategory === category
+                  ? "border-blue-600 bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                  : "border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700"
+              }`}
               onClick={() => setSelectedCategory(category)}
             >
               {category}
             </button>
-          ),
-        )}
+          ))}
       </div>
-      <div className="sort-and-clear">
-        <div className="sort-container">
-          <label htmlFor="sort">Sort by:</label>
+      <div className="mt-5 flex flex-wrap items-end justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <label htmlFor="sort" className="text-sm font-semibold text-slate-600">Sort by:</label>
 
           <select
             id="sort"
             value={sortOrder}
             onChange={(e) => setSortOrder(e.target.value)}
+            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-500"
           >
             <option value="default">Default</option>
             <option value="name">Name: A to Z</option>
@@ -96,50 +152,52 @@ function Products() {
         </div>
 
         <button
-          className="clear-filters"
+          type="button"
+          className="h-10 rounded-lg border border-slate-200 bg-white px-4 text-sm font-bold text-slate-600 transition hover:bg-slate-50"
           onClick={() => {
             setSearchTerm("");
             setSelectedCategory("All");
             setSortOrder("default");
+            if (typeof window !== "undefined" && window.history?.replaceState) {
+              window.history.replaceState({}, "", "/products");
+            }
           }}
         >
           Clear Filters
         </button>
       </div>
 
-      <p className="product-count">Showing {sortedProducts.length} product</p>
-      <p>Products selected for comparison: {compareList.length}/3</p>
-      <div className="products-grid">
+      <p className="mt-6 text-sm font-semibold text-slate-600">
+        Showing {sortedProducts.length}{" "}
+        {sortedProducts.length === 1 ? "product" : "products"}
+      </p>
+      <section className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-labelledby="product-results-heading">
+        <h2 id="product-results-heading" className="sr-only">
+          Product results
+        </h2>
         {sortedProducts.length > 0 ? (
           sortedProducts.map((product) => {
-            const productReviews = allReviews.filter(
-              (review) => review.productId === product.id,
-            );
-
-            const totalReviews = productReviews.length;
-            const discount = product.originalPrice
-              ? Math.round(
-                ((product.originalPrice - product.price) /
-                  product.originalPrice) *
-                100,
-              )
-              : 0;
-
-            const averageRating =
-              totalReviews > 0
-                ? (
-                  productReviews.reduce(
-                    (total, review) => total + review.rating,
-                    0,
-                  ) / totalReviews
-                ).toFixed(1)
-                : 0;
+            const stock = computeProductStock(product);
+            const stockStatus =
+              stock === 0
+                ? { label: "Out of Stock", className: "out-of-stock" }
+                : stock <= 5
+                  ? { label: "Low Stock", className: "low-stock" }
+                  : { label: "In Stock", className: "in-stock" };
+            const { price, originalPrice, hasDiscount, discountPercent } =
+              getProductPricing(product);
+            const ratingStats = getProductRatingStats(product, reviewStatsMap);
+            const hasVariants = hasProductVariants(product);
             const isWishlisted = isInWishList(product.id);
             return (
-              <div className="product-card" key={product.id}>
+              <article className="relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_8px_24px_rgba(15,23,42,0.05)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_18px_38px_rgba(15,23,42,0.12)]" key={product.id}>
                 <button
                   type="button"
-                  className={`wishlist-btn ${isWishlisted ? "active" : ""}`}
+                  className={`absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border text-lg shadow-md transition ${
+                    isWishlisted
+                      ? "border-rose-100 bg-rose-50 text-rose-500"
+                      : "border-slate-200 bg-white text-slate-500 hover:text-rose-500"
+                  }`}
                   aria-label={
                     isWishlisted
                       ? `Remove ${product.name} from wishlist`
@@ -150,73 +208,102 @@ function Products() {
                 >
                   {isWishlisted ? "♥" : "♡"}
                 </button>
-                <div className="product-badges">
-                  {product.stock === 0 && (
-                    <span className="badge out-of-stock">Out of Stock</span>
-                  )}
-
-                  {product.stock > 0 && (
-                    <span className="badge in-stock">In Stock</span>
-                  )}
-
-                  {product.stock > 5 && (
-                    <span className="badge in-stock">In Stock</span>
-                  )}
-
-                  {product.stock > 0 && product.stock <= 5 && (
-                    <span className="badge low-stock">Low Stock</span>
-                  )}
+                <div className="absolute left-3 top-3 z-10">
+                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-black ${
+                    stock === 0
+                      ? "bg-slate-500 text-white"
+                      : stock <= 5
+                        ? "bg-amber-500 text-amber-950"
+                        : "bg-slate-900 text-white"
+                  }`}>
+                    {stockStatus.label}
+                  </span>
                 </div>
                 <Link
-                  className="product-card-image"
+                  className="group flex h-56 w-full items-center justify-center overflow-hidden bg-slate-100"
                   to={`/products/${product.id}`}
                 >
-                  <img src={product.image} alt={product.name} />
+                  <img className="h-full w-full object-cover transition duration-500 group-hover:scale-105" src={getSafeImage(product.image)} alt={product.name} />
                 </Link>
 
-                <div className="product-card-details">
-                  <Link to={`/products/${product.id}`}></Link>
-
-                  {product.originalPrice && (
-                    <span className="sale-badge">{discount}% OFF</span>
+                <div className="flex flex-1 flex-col p-5">
+                  {hasDiscount && discountPercent !== null && (
+                    <span className="inline-flex w-fit rounded-full bg-rose-50 px-2 py-1 text-xs font-black text-rose-700">{discountPercent}% OFF</span>
                   )}
 
-                  <div className="product-prices">
-                    {product.originalPrice && (
-                      <span className="original-price">
-                        {product.originalPrice} Birr
+                  <div className="mt-2 flex items-baseline gap-2">
+                    {hasDiscount && (
+                      <span className="text-sm text-slate-600 line-through">
+                        {formatStoreCurrency(originalPrice, settings)}
                       </span>
                     )}
 
-                    <span className="current-price">{product.price} Birr</span>
+                    <span className="text-lg font-black text-blue-700">
+                      {formatStoreCurrency(price, settings)}
+                    </span>
                   </div>
-                  <h3>{product.name}</h3>
-                  <p className="product-rating">
-                    ⭐ {averageRating} / 5 ({totalReviews} reviews)
+                  <h3>
+                    <Link className="mt-2 text-base font-black text-slate-950 hover:text-blue-700" to={`/products/${product.id}`}>{product.name}</Link>
+                  </h3>
+                  <p
+                    className="mt-2 text-sm text-slate-600"
+                    aria-label={
+                      ratingStats.hasRating
+                        ? `Rated ${ratingStats.displayRating} out of 5 from ${ratingStats.reviewCount} ${
+                            ratingStats.reviewCount === 1 ? "review" : "reviews"
+                          }`
+                        : "No reviews yet"
+                    }
+                  >
+                    {ratingStats.hasRating
+                      ? `⭐ ${ratingStats.displayRating} / 5 (${ratingStats.reviewCount} ${
+                          ratingStats.reviewCount === 1 ? "review" : "reviews"
+                        })`
+                      : "⭐ No reviews yet"}
                   </p>
 
-                  <p>{product.category}</p>
+                  <p className="mt-1 text-sm text-slate-500">{product.category}</p>
 
+                  {hasVariants ? (
+                    <Link
+                      to={`/products/${product.id}`}
+                      className="mt-3 inline-flex h-10 w-full items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-bold text-white transition hover:bg-blue-700"
+                    >
+                      Select Options
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => addToCart(product)}
+                      disabled={stock === 0}
+                      className="mt-3 inline-flex h-10 w-full items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-700"
+                    >
+                      {stock === 0 ? "Out of Stock" : "Add to Cart"}
+                    </button>
+                  )}
                   <button
-                    onClick={() => addToCart(product)}
-                    disabled={product.stock === 0}
+                    type="button"
+                    className={`mt-2 inline-flex h-10 w-full items-center justify-center rounded-lg border px-4 text-sm font-bold transition ${
+                      isInCompare(product.id)
+                        ? "border-blue-200 bg-blue-50 text-blue-700"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                    }`}
+                    aria-pressed={isInCompare(product.id)}
+                    onClick={() => toggleCompare(product)}
                   >
-                    {product.stock === 0 ? "Out of Stock" : "Add to Cart"}
-                  </button>
-                  <button onClick={() => toggleCompare(product)}>
                     {isInCompare(product.id)
                       ? "Remove from Compare"
                       : "Compare"}
                   </button>
                 </div>
-              </div>
+              </article>
             );
           })
         ) : (
-          <p className="no-results">No Products Found</p>
+          <p className="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center text-slate-500">No Products Found</p>
         )}
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
 
