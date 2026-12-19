@@ -14,6 +14,7 @@ export const ACTIVITY_ENTITY_TYPES = {
   INVENTORY: "inventory",
   ORDER: "order",
   STAFF: "staff",
+  CUSTOMER: "customer",
   SETTINGS: "settings",
   AUTHENTICATION: "authentication",
 };
@@ -45,6 +46,13 @@ export const ACTIVITY_ACTIONS = {
   STAFF_DEACTIVATED: "staff_deactivated",
   STAFF_DELETED: "staff_deleted",
 
+  // Customer Lifecycle
+  CUSTOMER_DEACTIVATED: "customer_deactivated",
+  CUSTOMER_REACTIVATED: "customer_reactivated",
+  CUSTOMER_ARCHIVED: "customer_archived",
+  CUSTOMER_RESTORED: "customer_restored",
+  CUSTOMER_DELETED: "customer_deleted",
+
   // Store Settings
   SETTINGS_UPDATED: "settings_updated",
   SETTINGS_RESET: "settings_reset",
@@ -59,6 +67,7 @@ export const ENTITY_TYPE_LABELS = {
   [ACTIVITY_ENTITY_TYPES.INVENTORY]: "Inventory",
   [ACTIVITY_ENTITY_TYPES.ORDER]: "Order",
   [ACTIVITY_ENTITY_TYPES.STAFF]: "Staff",
+  [ACTIVITY_ENTITY_TYPES.CUSTOMER]: "Customer",
   [ACTIVITY_ENTITY_TYPES.SETTINGS]: "Settings",
   [ACTIVITY_ENTITY_TYPES.AUTHENTICATION]: "Authentication",
 };
@@ -82,6 +91,11 @@ export const ACTION_TYPE_LABELS = {
   [ACTIVITY_ACTIONS.STAFF_ACTIVATED]: "Staff Activated",
   [ACTIVITY_ACTIONS.STAFF_DEACTIVATED]: "Staff Deactivated",
   [ACTIVITY_ACTIONS.STAFF_DELETED]: "Staff Deleted",
+  [ACTIVITY_ACTIONS.CUSTOMER_DEACTIVATED]: "Customer Deactivated",
+  [ACTIVITY_ACTIONS.CUSTOMER_REACTIVATED]: "Customer Reactivated",
+  [ACTIVITY_ACTIONS.CUSTOMER_ARCHIVED]: "Customer Archived",
+  [ACTIVITY_ACTIONS.CUSTOMER_RESTORED]: "Customer Restored",
+  [ACTIVITY_ACTIONS.CUSTOMER_DELETED]: "Customer Permanently Deleted",
   [ACTIVITY_ACTIONS.SETTINGS_UPDATED]: "Store Settings Updated",
   [ACTIVITY_ACTIONS.SETTINGS_RESET]: "Store Settings Reset",
   [ACTIVITY_ACTIONS.LOGIN]: "Login",

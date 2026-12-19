@@ -130,7 +130,7 @@ function OrderProvider({ children }) {
         }
         if (
             !isOrderOwnedByUser(targetOrder, user) &&
-            !hasPermission(user, PERMISSIONS.VIEW_ORDERS)
+            !hasPermission(user, PERMISSIONS.MANAGE_ORDERS)
         ) {
             return {
                 success: false,

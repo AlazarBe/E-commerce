@@ -5,7 +5,7 @@ import {
 } from "./adminButtonClasses";
 import { QuestionContext } from "../contexts/questionContext";
 import { ProductContext } from "../contexts/productContext";
-import { getSafeImage } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 
 function AdminQuestions() {
     const { products } = useContext(ProductContext);
@@ -65,10 +65,10 @@ function AdminQuestions() {
                                 </div>
 
                                 <div className="admin-question-product flex items-center gap-3 rounded-[10px] border border-slate-200 bg-slate-50 p-[10px]">
-                                    <img
-                                        src={getSafeImage(product?.image)}
+                                    <ProductImage
+                                        src={product?.image}
                                         alt={product?.name || "Product"}
-                                        className="admin-question-product-image h-[54px] w-[54px] shrink-0 rounded-lg bg-white object-cover"
+                                        className="admin-question-product-image product-image-surface h-[54px] w-[54px] shrink-0 rounded-lg bg-white object-cover"
                                     />
                                     <div className="grid gap-[3px]">
                                         <span className="admin-question-product-label block text-[11px] font-bold uppercase tracking-[0.04em] text-slate-500">Product</span>

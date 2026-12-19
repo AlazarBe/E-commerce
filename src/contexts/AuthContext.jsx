@@ -3,6 +3,7 @@ import { AuthContext } from "./authContext";
 import {
   getRoleLabel,
   hasPermission,
+  isStaffRole,
   isUserActive,
   normalizeRole,
   PERMISSIONS,
@@ -13,7 +14,10 @@ import {
   ACTIVITY_ENTITY_TYPES,
   logActivity,
 } from "../utils/activityLogUtils";
-import { safeReadArrayFromStorage } from "../utils/storageUtils";
+import {
+  readArrayFromStorage,
+  safeReadArrayFromStorage,
+} from "../utils/storageUtils";
 import {
   hasStoredPasswordCredential,
   isLegacyFallbackAdmin,
@@ -24,6 +28,13 @@ import {
   stripUserCredentials,
   verifyStoredPassword,
 } from "../utils/authStorageUtils";
+import {
+  buildCustomerDirectory,
+  canPermanentlyDeleteCustomer,
+  CUSTOMER_LIFECYCLE_STATES,
+  readCustomerLifecycleMap,
+  writeCustomerLifecycleMap,
+} from "../utils/customerUtils";
 import {
   canChangeStaffRole,
   canDeleteStaffUser,
@@ -111,6 +122,9 @@ const rollbackCredentials = (rollback, action) => {
 
 function AuthProvider({ children }) {
   const [users, setUsers] = useState(readStoredUsers);
+  const [customerLifecycle, setCustomerLifecycle] = useState(
+    readCustomerLifecycleMap
+  );
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [authInitializationError, setAuthInitializationError] = useState("");
@@ -165,6 +179,7 @@ function AuthProvider({ children }) {
     const syncUsers = () => {
       const latestUsers = readStoredUsers();
       setUsers(latestUsers);
+      setCustomerLifecycle(readCustomerLifecycleMap());
       setUser((prevUser) => reconcileSessionUser(prevUser, latestUsers));
     };
     window.addEventListener("storage", syncUsers);
@@ -255,6 +270,110 @@ function AuthProvider({ children }) {
       } finally {
         pendingAccountEmails.current.delete(normalizedEmail);
       }
+    },
+    [authInitializationError, authReady, persistUsers]
+  );
+
+  const initializeFirstAdmin = useCallback(
+    async ({ name: rawName, email: rawEmail, password: rawPassword } = {}) => {
+      if (!authReady) {
+        return {
+          success: false,
+          message:
+            authInitializationError ||
+            "Account credentials are still being prepared. Please try again.",
+        };
+      }
+
+      if (authInitializationError) {
+        return {
+          success: false,
+          message: authInitializationError,
+        };
+      }
+
+      const storedUsers = readStoredUsers();
+      if (storedUsers.some((u) => normalizeRole(u?.role) === ROLES.SUPER_ADMIN)) {
+        return {
+          success: false,
+          message: "Administrator setup has already been completed.",
+        };
+      }
+
+      const normalizedEmail = normalizeUserEmail(rawEmail);
+      const name = typeof rawName === "string" ? rawName.trim() : "";
+      const password = typeof rawPassword === "string" ? rawPassword : "";
+
+      if (!name || !isValidUserEmail(normalizedEmail) || password.length < 8) {
+        return {
+          success: false,
+          message:
+            "Please provide a name, valid email, and password of at least 8 characters.",
+        };
+      }
+
+      const emailExists = storedUsers.some(
+        (u) => normalizeUserEmail(u?.email) === normalizedEmail
+      );
+      if (emailExists || pendingAccountEmails.current.has(normalizedEmail)) {
+        return {
+          success: false,
+          message: "An account with this email already exists.",
+        };
+      }
+
+      pendingAccountEmails.current.add(normalizedEmail);
+      const firstAdminRecord = {
+        id:
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `admin_${Date.now()}`,
+        name,
+        email: normalizedEmail,
+        role: ROLES.SUPER_ADMIN,
+        status: "Active",
+        isActive: true,
+        isPrimaryAdmin: true,
+        createdAt: new Date().toISOString(),
+      };
+
+      let rollbackCredential = null;
+      try {
+        rollbackCredential = await savePasswordCredential(
+          normalizedEmail,
+          password
+        );
+        persistUsers([...storedUsers, firstAdminRecord]);
+      } catch {
+        rollbackCredentials(rollbackCredential, "initializing the first Super Admin");
+        return {
+          success: false,
+          message: "Super Admin account could not be saved. Please try again.",
+        };
+      } finally {
+        pendingAccountEmails.current.delete(normalizedEmail);
+      }
+
+      const safeAdmin = sanitizeUser(firstAdminRecord);
+      logActivity({
+        actor: safeAdmin,
+        action: ACTIVITY_ACTIONS.STAFF_CREATED,
+        entityType: ACTIVITY_ENTITY_TYPES.STAFF,
+        entityId: safeAdmin.id || safeAdmin.email,
+        entityName: safeAdmin.name || safeAdmin.email,
+        description: `Initialized first Super Admin account ${safeAdmin.name} (${safeAdmin.email})`,
+        metadata: {
+          staffEmail: safeAdmin.email,
+          role: ROLES.SUPER_ADMIN,
+          firstRunSetup: true,
+        },
+      });
+
+      return {
+        success: true,
+        message: "Super Admin account initialized. Please sign in to continue.",
+        user: safeAdmin,
+      };
     },
     [authInitializationError, authReady, persistUsers]
   );
@@ -786,7 +905,336 @@ function AuthProvider({ children }) {
     [authInitializationError, authReady, user, persistUsers]
   );
 
+  const persistCustomerLifecycle = useCallback((nextMap) => {
+    writeCustomerLifecycleMap(nextMap);
+    setCustomerLifecycle(nextMap);
+  }, []);
+
+  const updateCustomerLifecycle = useCallback(
+    (customerEmail, actionType) => {
+      if (!authReady) {
+        return {
+          success: false,
+          message:
+            authInitializationError ||
+            "Account credentials are still being prepared. Please try again.",
+        };
+      }
+      if (!hasPermission(user, PERMISSIONS.MANAGE_CUSTOMERS)) {
+        return {
+          success: false,
+          message: "Unauthorized: you do not have permission to manage customers.",
+        };
+      }
+
+      const normalizedTarget = normalizeUserEmail(customerEmail);
+      if (!normalizedTarget) {
+        return { success: false, message: "Customer identifier is invalid." };
+      }
+
+      const storedUsers = readStoredUsers();
+      const targetIndex = storedUsers.findIndex(
+        (u) => normalizeUserEmail(u?.email) === normalizedTarget
+      );
+      const targetUser = targetIndex >= 0 ? storedUsers[targetIndex] : null;
+
+      if (targetUser && isStaffRole(targetUser.role)) {
+        return {
+          success: false,
+          message: "Staff accounts must be managed under Staff & Roles.",
+        };
+      }
+
+      const now = new Date().toISOString();
+      const currentLifecycle = readCustomerLifecycleMap();
+      const nextLifecycle = { ...currentLifecycle };
+
+      if (targetUser) {
+        let updatedRecord;
+        let logAction;
+        let description;
+
+        if (actionType === "deactivate") {
+          updatedRecord = {
+            ...targetUser,
+            isActive: false,
+            status: "Deactivated",
+            deactivatedAt: now,
+          };
+          logAction = ACTIVITY_ACTIONS.CUSTOMER_DEACTIVATED;
+          description = `Deactivated customer account ${targetUser.name || normalizedTarget} (${normalizedTarget})`;
+        } else if (actionType === "reactivate") {
+          updatedRecord = {
+            ...targetUser,
+            isActive: true,
+            status: targetUser.isArchived ? "Archived" : "Active",
+            deactivatedAt: null,
+          };
+          logAction = ACTIVITY_ACTIONS.CUSTOMER_REACTIVATED;
+          description = `Reactivated customer account ${targetUser.name || normalizedTarget} (${normalizedTarget})`;
+        } else if (actionType === "archive") {
+          updatedRecord = {
+            ...targetUser,
+            isArchived: true,
+            archivedAt: now,
+            status: "Archived",
+          };
+          logAction = ACTIVITY_ACTIONS.CUSTOMER_ARCHIVED;
+          description = `Archived customer ${targetUser.name || normalizedTarget} (${normalizedTarget})`;
+        } else if (actionType === "restore") {
+          const restoredActive = targetUser.isActive !== false;
+          updatedRecord = {
+            ...targetUser,
+            isArchived: false,
+            archivedAt: null,
+            status: restoredActive ? "Active" : "Deactivated",
+          };
+          logAction = ACTIVITY_ACTIONS.CUSTOMER_RESTORED;
+          description = `Restored customer ${targetUser.name || normalizedTarget} (${normalizedTarget})`;
+        } else {
+          return { success: false, message: "Unsupported customer lifecycle action." };
+        }
+
+        const updatedUsers = [...storedUsers];
+        updatedUsers[targetIndex] = updatedRecord;
+        persistUsers(updatedUsers);
+        delete nextLifecycle[normalizedTarget];
+        persistCustomerLifecycle(nextLifecycle);
+
+        logActivity({
+          actor: user,
+          action: logAction,
+          entityType: ACTIVITY_ENTITY_TYPES.CUSTOMER,
+          entityId: targetUser.id || normalizedTarget,
+          entityName: targetUser.name || normalizedTarget,
+          description,
+          metadata: {
+            customerEmail: normalizedTarget,
+            lifecycleAction: actionType,
+          },
+        });
+
+        return {
+          success: true,
+          message: description,
+        };
+      }
+
+      // Guest customer lifecycle override
+      let logAction;
+      let description;
+      if (actionType === "deactivate") {
+        nextLifecycle[normalizedTarget] = {
+          lifecycleStatus: CUSTOMER_LIFECYCLE_STATES.DEACTIVATED,
+          deactivatedAt: now,
+          archivedAt: null,
+        };
+        logAction = ACTIVITY_ACTIONS.CUSTOMER_DEACTIVATED;
+        description = `Deactivated guest customer ${normalizedTarget}`;
+      } else if (actionType === "archive") {
+        nextLifecycle[normalizedTarget] = {
+          lifecycleStatus: CUSTOMER_LIFECYCLE_STATES.ARCHIVED,
+          archivedAt: now,
+        };
+        logAction = ACTIVITY_ACTIONS.CUSTOMER_ARCHIVED;
+        description = `Archived guest customer ${normalizedTarget}`;
+      } else if (actionType === "reactivate" || actionType === "restore") {
+        delete nextLifecycle[normalizedTarget];
+        logAction =
+          actionType === "reactivate"
+            ? ACTIVITY_ACTIONS.CUSTOMER_REACTIVATED
+            : ACTIVITY_ACTIONS.CUSTOMER_RESTORED;
+        description =
+          actionType === "reactivate"
+            ? `Reactivated guest customer ${normalizedTarget}`
+            : `Restored guest customer ${normalizedTarget}`;
+      } else {
+        return { success: false, message: "Unsupported customer lifecycle action." };
+      }
+
+      persistCustomerLifecycle(nextLifecycle);
+      logActivity({
+        actor: user,
+        action: logAction,
+        entityType: ACTIVITY_ENTITY_TYPES.CUSTOMER,
+        entityId: normalizedTarget,
+        entityName: normalizedTarget,
+        description,
+        metadata: {
+          customerEmail: normalizedTarget,
+          lifecycleAction: actionType,
+          guestCustomer: true,
+        },
+      });
+
+      return { success: true, message: description };
+    },
+    [authInitializationError, authReady, user, persistUsers, persistCustomerLifecycle]
+  );
+
+  const deactivateCustomer = useCallback(
+    (email) => updateCustomerLifecycle(email, "deactivate"),
+    [updateCustomerLifecycle]
+  );
+  const reactivateCustomer = useCallback(
+    (email) => updateCustomerLifecycle(email, "reactivate"),
+    [updateCustomerLifecycle]
+  );
+  const archiveCustomer = useCallback(
+    (email) => updateCustomerLifecycle(email, "archive"),
+    [updateCustomerLifecycle]
+  );
+  const restoreCustomer = useCallback(
+    (email) => updateCustomerLifecycle(email, "restore"),
+    [updateCustomerLifecycle]
+  );
+
+  const deleteCustomer = useCallback(
+    (customerEmail, related = {}) => {
+      if (!authReady) {
+        return {
+          success: false,
+          message:
+            authInitializationError ||
+            "Account credentials are still being prepared. Please try again.",
+        };
+      }
+      if (!hasPermission(user, PERMISSIONS.DELETE_CUSTOMERS)) {
+        return {
+          success: false,
+          message:
+            "Unauthorized: only Super Admins can permanently delete customers.",
+        };
+      }
+
+      const resolveRelatedRecords = (key, explicitValue) => {
+        if (explicitValue !== undefined) {
+          if (!Array.isArray(explicitValue)) {
+            return { valid: false, records: [] };
+          }
+          return { valid: true, records: explicitValue };
+        }
+        const read = readArrayFromStorage(key, []);
+        if (read.status === "invalid" || read.status === "unavailable") {
+          return { valid: false, records: [] };
+        }
+        return { valid: true, records: read.value };
+      };
+
+      const ordersResolution = resolveRelatedRecords("orders", related?.orders);
+      const reviewsResolution = resolveRelatedRecords("reviews", related?.reviews);
+      const questionsResolution = resolveRelatedRecords(
+        "questions",
+        related?.questions
+      );
+
+      if (
+        !ordersResolution.valid ||
+        !reviewsResolution.valid ||
+        !questionsResolution.valid
+      ) {
+        return {
+          success: false,
+          message:
+            "Permanent deletion is blocked because customer order, review, or question records could not be verified.",
+        };
+      }
+
+      const orders = ordersResolution.records;
+      const reviews = reviewsResolution.records;
+      const questions = questionsResolution.records;
+
+      const normalizedTarget = normalizeUserEmail(customerEmail);
+      const storedUsers = readStoredUsers();
+      const targetUser = storedUsers.find(
+        (u) => normalizeUserEmail(u?.email) === normalizedTarget
+      );
+
+      if (targetUser && isStaffRole(targetUser.role)) {
+        return {
+          success: false,
+          message: "Staff accounts cannot be deleted through customer management.",
+        };
+      }
+
+      const directory = buildCustomerDirectory(
+        storedUsers,
+        orders,
+        readCustomerLifecycleMap()
+      );
+      const customerRecord = directory.find((c) => c.email === normalizedTarget);
+
+      if (!customerRecord) {
+        return {
+          success: false,
+          message: "Customer record not found.",
+        };
+      }
+
+      const guard = canPermanentlyDeleteCustomer(customerRecord, orders, {
+        reviews,
+        questions,
+      });
+      if (!guard.allowed) {
+        return {
+          success: false,
+          message: guard.reason,
+        };
+      }
+
+      let rollbackCredential = null;
+      try {
+        rollbackCredential = removePasswordCredential(normalizedTarget);
+        const remainingUsers = storedUsers.filter(
+          (u) => normalizeUserEmail(u?.email) !== normalizedTarget
+        );
+        persistUsers(remainingUsers);
+        const nextLifecycle = { ...readCustomerLifecycleMap() };
+        delete nextLifecycle[normalizedTarget];
+        persistCustomerLifecycle(nextLifecycle);
+      } catch {
+        rollbackCredentials(rollbackCredential, "deleting a customer account");
+        return {
+          success: false,
+          message: "Customer account could not be deleted. Please try again.",
+        };
+      }
+
+      logActivity({
+        actor: user,
+        action: ACTIVITY_ACTIONS.CUSTOMER_DELETED,
+        entityType: ACTIVITY_ENTITY_TYPES.CUSTOMER,
+        entityId: customerRecord.id || normalizedTarget,
+        entityName: customerRecord.name || normalizedTarget,
+        description: `Permanently deleted customer ${customerRecord.name || normalizedTarget} (${normalizedTarget})`,
+        metadata: {
+          customerEmail: normalizedTarget,
+        },
+      });
+
+      return {
+        success: true,
+        message: `Permanently deleted customer ${customerRecord.name || normalizedTarget}.`,
+      };
+    },
+    [
+      authInitializationError,
+      authReady,
+      user,
+      persistUsers,
+      persistCustomerLifecycle,
+    ]
+  );
+
   const isAuthenticated = Boolean(user);
+
+  const needsAdminSetup = useMemo(
+    () =>
+      authReady &&
+      !authInitializationError &&
+      !users.some((u) => normalizeRole(u?.role) === ROLES.SUPER_ADMIN),
+    [authReady, authInitializationError, users]
+  );
 
   const safeUsers = useMemo(
     () => users.map(sanitizeUser).filter(Boolean),
@@ -801,9 +1249,12 @@ function AuthProvider({ children }) {
         user,
         users: safeUsers,
         staffUsers,
+        customerLifecycle,
         authReady,
         authInitializationError,
+        needsAdminSetup,
         register,
+        initializeFirstAdmin,
         login,
         logout,
         createStaffUser,
@@ -811,6 +1262,11 @@ function AuthProvider({ children }) {
         changeStaffRole,
         toggleStaffStatus,
         deleteStaffUser,
+        deactivateCustomer,
+        reactivateCustomer,
+        archiveCustomer,
+        restoreCustomer,
+        deleteCustomer,
         isAuthenticated,
       }}
     >

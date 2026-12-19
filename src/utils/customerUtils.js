@@ -4,6 +4,52 @@ import {
 } from "./analyticsUtils.js";
 import { isStaffRole } from "./rolePermissions.js";
 
+export const CUSTOMER_LIFECYCLE_STORAGE_KEY = "customerLifecycle";
+
+export const CUSTOMER_LIFECYCLE_STATES = {
+  ACTIVE: "active",
+  DEACTIVATED: "deactivated",
+  ARCHIVED: "archived",
+};
+
+/**
+ * Safely reads guest/external customer lifecycle overrides from Web Storage.
+ *
+ * @param {Storage|null} [storage]
+ * @returns {Record<string, { lifecycleStatus: string, updatedAt?: string, previousStatus?: string }>}
+ */
+export const readCustomerLifecycleMap = (
+  storage = typeof localStorage !== "undefined" ? localStorage : null
+) => {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(CUSTOMER_LIFECYCLE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed;
+  } catch {
+    return {};
+  }
+};
+
+export const writeCustomerLifecycleMap = (
+  map,
+  storage = typeof localStorage !== "undefined" ? localStorage : null
+) => {
+  if (!storage || !map || typeof map !== "object" || Array.isArray(map)) {
+    return false;
+  }
+  try {
+    storage.setItem(CUSTOMER_LIFECYCLE_STORAGE_KEY, JSON.stringify(map));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Normalizes an email address for reliable matching across users and orders.
  *
@@ -132,9 +178,17 @@ const getOrderTimestamp = (order) => {
  * @param {Array} orders
  * @returns {Array<Object>}
  */
-export const buildCustomerDirectory = (users = [], orders = []) => {
+export const buildCustomerDirectory = (
+  users = [],
+  orders = [],
+  lifecycleMap = readCustomerLifecycleMap()
+) => {
   const safeUsers = Array.isArray(users) ? users : [];
   const safeOrders = Array.isArray(orders) ? orders : [];
+  const safeLifecycleMap =
+    lifecycleMap && typeof lifecycleMap === "object" && !Array.isArray(lifecycleMap)
+      ? lifecycleMap
+      : {};
 
   const adminEmails = new Set();
   const customerMap = new Map();
@@ -155,6 +209,10 @@ export const buildCustomerDirectory = (users = [], orders = []) => {
         phone: typeof u?.phone === "string" ? u.phone.trim() : "",
         registrationDate: u?.createdAt || u?.registeredAt || u?.registrationDate || null,
         explicitStatus: typeof u?.status === "string" ? u.status.trim() : "",
+        isActiveFlag: u?.isActive !== false,
+        isArchivedFlag: Boolean(u?.isArchived),
+        archivedAt: u?.archivedAt || null,
+        deactivatedAt: u?.deactivatedAt || null,
         isRegistered: true,
         orders: [],
       });
@@ -173,6 +231,10 @@ export const buildCustomerDirectory = (users = [], orders = []) => {
         phone: "",
         registrationDate: null,
         explicitStatus: "",
+        isActiveFlag: true,
+        isArchivedFlag: false,
+        archivedAt: null,
+        deactivatedAt: null,
         isRegistered: false,
         orders: [],
       });
@@ -211,13 +273,44 @@ export const buildCustomerDirectory = (users = [], orders = []) => {
       entry.phone || (latestOrderWithPhone?.customer?.phone || "").trim() || "";
 
     const stats = computeCustomerStats(sortedOrders);
+    const override = safeLifecycleMap[entry.email];
+    const normalizedExplicit = entry.explicitStatus.toLowerCase();
 
-    let status = entry.explicitStatus;
-    if (!status) {
-      if (entry.isRegistered) {
-        status = stats.activeOrders > 0 ? "Active" : "Registered";
-      } else {
-        status = "Guest";
+    let lifecycleStatus = CUSTOMER_LIFECYCLE_STATES.ACTIVE;
+    if (
+      entry.isArchivedFlag ||
+      normalizedExplicit === "archived" ||
+      override?.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ARCHIVED
+    ) {
+      lifecycleStatus = CUSTOMER_LIFECYCLE_STATES.ARCHIVED;
+    } else if (
+      !entry.isActiveFlag ||
+      normalizedExplicit === "inactive" ||
+      normalizedExplicit === "deactivated" ||
+      override?.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.DEACTIVATED
+    ) {
+      lifecycleStatus = CUSTOMER_LIFECYCLE_STATES.DEACTIVATED;
+    }
+
+    let status;
+    if (lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ARCHIVED) {
+      status = "Archived";
+    } else if (lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.DEACTIVATED) {
+      status = "Deactivated";
+    } else {
+      status = entry.explicitStatus;
+      if (
+        !status ||
+        normalizedExplicit === "active" ||
+        normalizedExplicit === "inactive" ||
+        normalizedExplicit === "deactivated" ||
+        normalizedExplicit === "archived"
+      ) {
+        if (entry.isRegistered) {
+          status = stats.activeOrders > 0 ? "Active" : "Registered";
+        } else {
+          status = "Guest";
+        }
       }
     }
 
@@ -233,6 +326,11 @@ export const buildCustomerDirectory = (users = [], orders = []) => {
       registrationDate: entry.registrationDate,
       isRegistered: entry.isRegistered,
       status,
+      lifecycleStatus,
+      isActive: lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ACTIVE,
+      isArchived: lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ARCHIVED,
+      archivedAt: entry.archivedAt || override?.archivedAt || null,
+      deactivatedAt: entry.deactivatedAt || override?.deactivatedAt || null,
       lastOrderDate,
       orders: sortedOrders,
       ...stats,
@@ -284,6 +382,7 @@ export const filterAndSortCustomers = (
   customers = [],
   {
     searchQuery = "",
+    lifecycleFilter = "all",
     orderFilter = "all",
     spendingFilter = "all",
     sortBy = "newest",
@@ -293,10 +392,22 @@ export const filterAndSortCustomers = (
   const q = searchQuery.trim().toLowerCase();
 
   const filtered = safeCustomers.filter((customer) => {
+    if (lifecycleFilter !== "all") {
+      const state =
+        customer.lifecycleStatus ||
+        (customer.isArchived
+          ? CUSTOMER_LIFECYCLE_STATES.ARCHIVED
+          : customer.isActive === false
+            ? CUSTOMER_LIFECYCLE_STATES.DEACTIVATED
+            : CUSTOMER_LIFECYCLE_STATES.ACTIVE);
+      if (state !== lifecycleFilter) return false;
+    }
+
     if (q) {
       const nameMatch = (customer.name || "").toLowerCase().includes(q);
       const emailMatch = (customer.email || "").toLowerCase().includes(q);
-      if (!nameMatch && !emailMatch) return false;
+      const phoneMatch = (customer.phone || "").toLowerCase().includes(q);
+      if (!nameMatch && !emailMatch && !phoneMatch) return false;
     }
 
     if (orderFilter === "0" && customer.totalOrders !== 0) return false;
@@ -350,4 +461,165 @@ export const filterAndSortCustomers = (
 
     return a.name.localeCompare(b.name);
   });
+};
+
+/**
+ * Evaluates whether a customer record can be permanently deleted without
+ * leaving orphaned orders, invoices, payments, reviews, or questions.
+ *
+ * @param {Object|null|undefined} customer
+ * @param {Array} [orders=[]]
+ * @param {{ reviews?: Array, questions?: Array }} [related={}]
+ * @returns {{ allowed: boolean, reason: string }}
+ */
+export const canPermanentlyDeleteCustomer = (
+  customer,
+  orders = [],
+  { reviews = [], questions = [] } = {}
+) => {
+  if (!customer || typeof customer !== "object") {
+    return {
+      allowed: false,
+      reason: "Customer record is missing or invalid.",
+    };
+  }
+
+  const email = normalizeEmail(customer.email);
+  if (!email) {
+    return {
+      allowed: false,
+      reason: "Customer email could not be verified; permanent deletion is blocked.",
+    };
+  }
+
+  if (!customer.isRegistered) {
+    return {
+      allowed: false,
+      reason:
+        "Guest customer records are derived from order history and cannot be permanently deleted. Archive the customer instead.",
+    };
+  }
+
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const matchingOrders = safeOrders.filter(
+    (order) => getOrderCustomerEmail(order) === email
+  );
+
+  const hasPendingOrder = matchingOrders.some((order) => {
+    const fin = getOrderAnalyticsFinancials(order);
+    return fin.status === "Pending";
+  });
+
+  if (hasPendingOrder) {
+    return {
+      allowed: false,
+      reason:
+        "Cannot permanently delete a customer with pending orders. Deactivate or archive the customer instead.",
+    };
+  }
+
+  if (matchingOrders.length > 0) {
+    return {
+      allowed: false,
+      reason:
+        "Cannot permanently delete a customer with existing order or transaction history. Archive or deactivate the customer instead.",
+    };
+  }
+
+  const safeReviews = Array.isArray(reviews) ? reviews : [];
+  const hasReviews = safeReviews.some(
+    (review) =>
+      normalizeEmail(review?.userEmail) === email ||
+      (review?.userId != null &&
+        customer.id != null &&
+        String(review.userId) === String(customer.id))
+  );
+
+  const safeQuestions = Array.isArray(questions) ? questions : [];
+  const hasQuestions = safeQuestions.some(
+    (question) =>
+      normalizeEmail(question?.userEmail) === email ||
+      (question?.userId != null &&
+        customer.id != null &&
+        String(question.userId) === String(customer.id))
+  );
+
+  if (hasReviews || hasQuestions) {
+    return {
+      allowed: false,
+      reason:
+        "Cannot permanently delete a customer with existing product reviews or questions. Archive or deactivate the customer instead.",
+    };
+  }
+
+  return { allowed: true, reason: "" };
+};
+
+/**
+ * Checks whether a customer email or active session user is deactivated or archived
+ * and therefore blocked from placing new orders.
+ *
+ * @param {string|null|undefined} email
+ * @param {Array} [users=[]]
+ * @param {Object} [lifecycleMap]
+ * @returns {{ blocked: boolean, reason: string }}
+ */
+export const isCustomerBlockedFromCheckout = (
+  email,
+  users = [],
+  lifecycleMap = readCustomerLifecycleMap()
+) => {
+  const normalized = normalizeEmail(email);
+  const safeUsers = Array.isArray(users) ? users : [];
+
+  if (normalized) {
+    const matchedUser = safeUsers.find(
+      (u) => normalizeEmail(u?.email) === normalized && !isStaffRole(u?.role)
+    );
+    if (matchedUser) {
+      const explicit =
+        typeof matchedUser.status === "string"
+          ? matchedUser.status.trim().toLowerCase()
+          : "";
+      if (matchedUser.isArchived || explicit === "archived") {
+        return {
+          blocked: true,
+          reason:
+            "This customer account is archived and cannot place new orders.",
+        };
+      }
+      if (
+        matchedUser.isActive === false ||
+        explicit === "inactive" ||
+        explicit === "deactivated"
+      ) {
+        return {
+          blocked: true,
+          reason:
+            "This customer account is deactivated and cannot place new orders.",
+        };
+      }
+    }
+
+    const override =
+      lifecycleMap && typeof lifecycleMap === "object"
+        ? lifecycleMap[normalized]
+        : null;
+    if (override?.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ARCHIVED) {
+      return {
+        blocked: true,
+        reason:
+          "This customer record is archived and cannot place new orders.",
+      };
+    }
+    if (override?.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.DEACTIVATED) {
+      return {
+        blocked: true,
+        reason:
+          "This customer account is deactivated and cannot place new orders.",
+      };
+    }
+  }
+
+  return { blocked: false, reason: "" };
 };

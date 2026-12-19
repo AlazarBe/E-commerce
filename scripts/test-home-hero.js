@@ -55,7 +55,7 @@ try {
     { default: WishListProvider },
     { default: RecentlyViewedProvider },
   ] = await Promise.all([
-    vite.ssrLoadModule("/src/assets/Modern 3D Shopping Cart Banner.png"),
+    vite.ssrLoadModule("/src/assets/lazarus-logo.png"),
     vite.ssrLoadModule("/src/pages/Home.jsx"),
     vite.ssrLoadModule("/src/contexts/StoreSettingsContext.jsx"),
     vite.ssrLoadModule("/src/contexts/ProductContext.jsx"),
@@ -65,14 +65,13 @@ try {
     vite.ssrLoadModule("/src/contexts/RecentlyViewedContext.jsx"),
   ]);
 
-  await runScenario(1, "Modern 3D Shopping Cart Banner asset exists and resolves via Vite import", () => {
-    const assetPath = path.resolve(process.cwd(), "src/assets/Modern 3D Shopping Cart Banner.png");
+  await runScenario(1, "Lazarus logo hero asset exists and resolves via Vite import", () => {
+    const assetPath = path.resolve(process.cwd(), "src/assets/lazarus-logo.png");
     assert.equal(fs.existsSync(assetPath), true, "The current homepage hero asset should exist");
     assert.equal(typeof heroImg, "string");
     assert.ok(heroImg.length > 0, "Imported heroImg should resolve to a non-empty asset URL");
     assert.notEqual(heroImg, "/images/hero.png");
-    assert.ok(heroImg.includes("Modern"), `Expected resolved asset URL to reference the banner, got: ${heroImg}`);
-    assert.ok(heroImg.includes("Shopping"), `Expected resolved asset URL to reference the shopping banner, got: ${heroImg}`);
+    assert.ok(heroImg.includes("lazarus-logo"), `Expected resolved asset URL to reference lazarus-logo, got: ${heroImg}`);
   });
 
   await runScenario(2, "Home renders hero image with imported heroImg and preserves layout and alt text", () => {

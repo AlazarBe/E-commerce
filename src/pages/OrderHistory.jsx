@@ -5,7 +5,7 @@ import { CartContext } from "../contexts/cartContext";
 import { AuthContext } from "../contexts/authContext";
 import { ProductContext } from "../contexts/productContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
-import { getSafeImage } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import { formatStoreCurrency, formatStoreDate } from "../utils/storeSettingsUtils";
 import { hasPermission, PERMISSIONS } from "../utils/rolePermissions";
 import { isOrderOwnedByUser } from "../utils/customerUtils";
@@ -48,7 +48,7 @@ const historyStyles = {
   items: "flex flex-col gap-3",
   unavailable: "text-sm text-slate-500",
   item: "flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/50 p-3 transition hover:border-slate-200 hover:bg-slate-50 max-md:flex-wrap md:gap-[18px] md:px-4",
-  image: "block h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white max-[480px]:h-14 max-[480px]:w-14",
+  image: "product-image-surface block h-[68px] w-[68px] shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white max-[480px]:h-14 max-[480px]:w-14",
   imageContent: "h-full w-full object-cover transition duration-300 group-hover:scale-105",
   itemDetails: "min-w-0 flex-1",
   itemName: "mb-1 block truncate text-[15px] font-semibold text-slate-800 no-underline transition hover:text-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600",
@@ -296,8 +296,8 @@ function OrderHistory() {
                                   to={`/products/${item.id}`}
                                   className={historyStyles.image}
                                 >
-                                  <img
-                                    src={getSafeImage(item.image)}
+                                  <ProductImage
+                                    src={item.image}
                                     alt={item.name}
                                     className={historyStyles.imageContent}
                                     loading="lazy"
@@ -305,8 +305,8 @@ function OrderHistory() {
                                 </Link>
                               ) : (
                                 <div className={historyStyles.image}>
-                                  <img
-                                    src={getSafeImage(item.image)}
+                                  <ProductImage
+                                    src={item.image}
                                     alt={item.name}
                                     className={historyStyles.imageContent}
                                     loading="lazy"

@@ -2,7 +2,7 @@ import { useContext } from "react";
 import { Link } from "react-router-dom";
 import { CartContext } from "../contexts/cartContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
-import { getSafeImage } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import {
   calculateCheckoutShipping,
   checkMinimumOrderAmount,
@@ -74,8 +74,8 @@ function Cart() {
 
               return (
                 <article className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row" key={itemKey}>
-                  <div className="h-28 w-full shrink-0 overflow-hidden rounded-lg bg-slate-100 sm:h-28 sm:w-28">
-                    <img className="h-full w-full object-cover" src={getSafeImage(item.image)} alt={item.name} />
+                  <div className="product-image-surface h-28 w-full shrink-0 overflow-hidden rounded-lg bg-slate-100 sm:h-28 sm:w-28">
+                    <ProductImage className="h-full w-full object-cover" src={item.image} alt={item.name} />
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col justify-between gap-4">
                     <div className="flex flex-wrap justify-between gap-3">

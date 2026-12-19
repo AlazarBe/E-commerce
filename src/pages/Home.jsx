@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { useCallback, useContext, useMemo } from "react";
-import HomeCartImage from "../assets/Modern 3D Shopping Cart Banner.png"
+
+import LazarusLogo from "../assets/lazarus-logo.png"
 import { CartContext } from "../contexts/cartContext";
 import { ReviewContext } from "../contexts/reviewContext";
 import { WishListContext } from "../contexts/wishListContext";
@@ -10,9 +11,9 @@ import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import { formatStoreCurrency } from "../utils/storeSettingsUtils";
 import {
   computeProductStock,
-  getSafeImage,
   hasProductVariants,
 } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import {
   buildReviewStatsMap,
   getProductPricing,
@@ -47,7 +48,7 @@ function ShowcaseProductCard({
 
   return (
     <article className="group overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_8px_24px_rgba(15,23,42,0.06)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_18px_38px_rgba(15,23,42,0.12)]">
-      <div className="relative flex h-56 items-start justify-between bg-slate-100 p-3">
+      <div className="product-image-surface relative flex h-56 items-start justify-between bg-slate-100 p-3">
         <div className="relative z-10 flex flex-wrap gap-1.5">
           {isRecommended && curatedLabel && (
             <span className="rounded-full bg-blue-700 px-2.5 py-1 text-[11px] font-black text-white">{curatedLabel}</span>
@@ -65,11 +66,10 @@ function ShowcaseProductCard({
         <div className="relative z-10 flex gap-2">
           <button
             type="button"
-            className={`flex h-9 w-9 items-center justify-center rounded-full border bg-white text-lg shadow-sm transition hover:text-rose-500 ${
-              isWishlisted
-                ? "border-rose-100 bg-rose-50 text-rose-500"
-                : "border-slate-200 text-slate-500"
-            }`}
+            className={`flex h-9 w-9 items-center justify-center rounded-full border bg-white text-lg shadow-sm transition hover:text-rose-500 ${isWishlisted
+              ? "border-rose-100 bg-rose-50 text-rose-500"
+              : "border-slate-200 text-slate-500"
+              }`}
             aria-label={
               isWishlisted
                 ? `Remove ${productName} from wishlist`
@@ -99,8 +99,8 @@ function ShowcaseProductCard({
           to={`/products/${product.id}`}
           className="absolute inset-0 flex items-center justify-center"
         >
-          <img
-            src={getSafeImage(product.image)}
+          <ProductImage
+            src={product.image}
             alt={productName}
             loading="lazy"
             className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
@@ -112,13 +112,11 @@ function ShowcaseProductCard({
         <div className="flex items-center justify-between gap-2">
           <span className="truncate rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-600">{productCategory}</span>
           <span
-            className={`shrink-0 text-xs font-bold ${
-              isInStock ? "text-emerald-700" : "text-slate-500"
-            }`}
+            className={`shrink-0 text-xs font-bold ${isInStock ? "text-emerald-700" : "text-slate-500"
+              }`}
           >
-            <span className={`mr-1 inline-block h-2 w-2 rounded-full ${
-              isInStock ? "bg-emerald-500" : "bg-slate-400"
-            }`}></span>
+            <span className={`mr-1 inline-block h-2 w-2 rounded-full ${isInStock ? "bg-emerald-500" : "bg-slate-400"
+              }`}></span>
             {isInStock ? `${stock} in stock` : "Out of stock"}
           </span>
         </div>
@@ -326,7 +324,7 @@ function Home() {
           </div>
         </div>
         <div className="flex min-h-64 items-center justify-center p-6 sm:min-h-80 md:p-8">
-          <img className="max-h-96 w-full rounded-2xl object-contain" src={HomeCartImage} alt="Featured shopping products" />
+          <img className="max-h-96 w-full rounded-2xl object-contain" src={LazarusLogo} alt="Featured shopping products" />
         </div>
       </section>
 
@@ -390,11 +388,10 @@ function Home() {
               <article className="relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_8px_24px_rgba(15,23,42,0.05)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_18px_38px_rgba(15,23,42,0.12)]" key={product.id}>
                 <button
                   type="button"
-                  className={`absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border text-lg shadow-md transition ${
-                    isWishlisted
-                      ? "border-rose-100 bg-rose-50 text-rose-500"
-                      : "border-slate-200 bg-white text-slate-500 hover:text-rose-500"
-                  }`}
+                  className={`absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border text-lg shadow-md transition ${isWishlisted
+                    ? "border-rose-100 bg-rose-50 text-rose-500"
+                    : "border-slate-200 bg-white text-slate-500 hover:text-rose-500"
+                    }`}
                   aria-label={
                     isWishlisted
                       ? `Remove ${productName} from wishlist`
@@ -406,10 +403,10 @@ function Home() {
                   {isWishlisted ? "♥" : "♡"}
                 </button>
                 <Link
-                  className="group flex h-56 w-full items-center justify-center overflow-hidden bg-slate-100"
+                  className="product-image-surface group flex h-56 w-full items-center justify-center overflow-hidden bg-slate-100"
                   to={`/products/${product.id}`}
                 >
-                  <img className="h-full w-full object-cover transition duration-500 group-hover:scale-105" src={getSafeImage(product.image)} alt={productName} />
+                  <ProductImage className="h-full w-full object-cover transition duration-500 group-hover:scale-105" src={product.image} alt={productName} />
                 </Link>
 
                 <div className="flex flex-1 flex-col p-5">
@@ -419,9 +416,8 @@ function Home() {
                   <p className="mt-1 text-sm text-slate-500">{product.category || "General"}</p>
                   <p className="mt-2 text-sm text-slate-600">
                     {ratingStats.hasRating
-                      ? `⭐ ${ratingStats.displayRating} / 5 (${ratingStats.reviewCount} ${
-                          ratingStats.reviewCount === 1 ? "review" : "reviews"
-                        })`
+                      ? `⭐ ${ratingStats.displayRating} / 5 (${ratingStats.reviewCount} ${ratingStats.reviewCount === 1 ? "review" : "reviews"
+                      })`
                       : "⭐ No reviews yet"}
                   </p>
 

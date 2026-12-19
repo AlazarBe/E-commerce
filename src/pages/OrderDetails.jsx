@@ -5,7 +5,7 @@ import { CartContext } from "../contexts/cartContext";
 import { AuthContext } from "../contexts/authContext";
 import { ProductContext } from "../contexts/productContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
-import { getSafeImage } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import { formatStoreCurrency, formatStoreDate } from "../utils/storeSettingsUtils";
 import { hasPermission, PERMISSIONS } from "../utils/rolePermissions";
 import { ORDER_STATUSES } from "../utils/analyticsUtils";
@@ -79,7 +79,7 @@ const detailsStyles = {
   items: "flex flex-col gap-3.5",
   unavailable: "text-sm text-slate-500",
   item: "flex items-center gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-3.5 transition hover:border-slate-200 hover:bg-white hover:shadow-sm max-md:flex-wrap md:gap-[18px] md:px-4",
-  image: "block h-[72px] w-[72px] shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white",
+  image: "product-image-surface block h-[72px] w-[72px] shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white",
   imageContent: "h-full w-full object-cover transition duration-300 group-hover:scale-105",
   itemInfo: "min-w-0 flex-1",
   itemName: "mb-1 block truncate text-[15px] font-bold text-slate-950 no-underline transition hover:text-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600",
@@ -544,11 +544,11 @@ function OrderDetails() {
                       to={`/products/${item.id}`}
                       className={detailsStyles.image}
                     >
-                      <img className={detailsStyles.imageContent} src={getSafeImage(item.image)} alt={item.name} loading="lazy" />
+                      <ProductImage className={detailsStyles.imageContent} src={item.image} alt={item.name} loading="lazy" />
                     </Link>
                   ) : (
                     <div className={detailsStyles.image}>
-                      <img className={detailsStyles.imageContent} src={getSafeImage(item.image)} alt={item.name} loading="lazy" />
+                      <ProductImage className={detailsStyles.imageContent} src={item.image} alt={item.name} loading="lazy" />
                     </div>
                   )}
 

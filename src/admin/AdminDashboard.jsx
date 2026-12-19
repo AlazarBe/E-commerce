@@ -5,7 +5,7 @@ import { ProductContext } from "../contexts/productContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 
 import { Link } from "react-router-dom";
-import { getSafeImage } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import { computeSalesOverview } from "../utils/analyticsUtils";
 import { formatCurrency } from "../utils/invoiceUtils";
 import {
@@ -282,16 +282,11 @@ function AdminDashboard() {
                     ✕
                   </div>
                   {product.image && (
-                    <div className="inventory-alert-thumb-wrap h-11 w-11 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-white shadow-sm">
-                      <img
-                        src={getSafeImage(product.image)}
+                    <div className="inventory-alert-thumb-wrap product-image-surface h-11 w-11 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-white shadow-sm">
+                      <ProductImage
+                        src={product.image}
                         alt={product.name}
                         className="inventory-alert-thumb block h-full w-full object-cover"
-                        onError={(e) => {
-                          e.target.onerror = null;
-                          e.target.src =
-                            "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=150&q=80";
-                        }}
                       />
                     </div>
                   )}
@@ -324,16 +319,11 @@ function AdminDashboard() {
                     !
                   </div>
                   {product.image && (
-                    <div className="inventory-alert-thumb-wrap h-11 w-11 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-white shadow-sm">
-                      <img
-                        src={getSafeImage(product.image)}
+                    <div className="inventory-alert-thumb-wrap product-image-surface h-11 w-11 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-white shadow-sm">
+                      <ProductImage
+                        src={product.image}
                         alt={product.name}
                         className="inventory-alert-thumb block h-full w-full object-cover"
-                        onError={(e) => {
-                          e.target.onerror = null;
-                          e.target.src =
-                            "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=150&q=80";
-                        }}
                       />
                     </div>
                   )}
@@ -484,16 +474,11 @@ function AdminDashboard() {
                       <td>
                         <div className="product-table-cell flex min-w-[220px] items-center gap-3.5">
                           {productImage && (
-                            <div className="product-thumb-wrap relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-slate-100 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
-                              <img
-                                src={getSafeImage(productImage)}
+                            <div className="product-thumb-wrap product-image-surface relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-slate-100 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
+                              <ProductImage
+                                src={productImage}
                                 alt={movement.productName}
                                 className="product-table-thumb block h-full w-full object-cover"
-                                onError={(e) => {
-                                  e.target.onerror = null;
-                                  e.target.src =
-                                    "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=150&q=80";
-                                }}
                               />
                             </div>
                           )}

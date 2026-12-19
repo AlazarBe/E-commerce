@@ -8,6 +8,8 @@ import { Link, useNavigate } from "react-router-dom";
 import coupons from "../data/coupons";
 import { getInvoiceNumber } from "../utils/invoiceUtils";
 import { formatStoreCurrency } from "../utils/storeSettingsUtils";
+import { isCustomerBlockedFromCheckout } from "../utils/customerUtils";
+import { isUserActive } from "../utils/rolePermissions";
 import {
   buildOrderItemsFromValidated,
   calculateCheckoutTotals,
@@ -17,7 +19,7 @@ import {
 function Checkout() {
   const { cart, setCart } = useContext(CartContext);
   const { addOrder } = useContext(OrderContext);
-  const { user } = useContext(AuthContext);
+  const { user, users = [], customerLifecycle } = useContext(AuthContext);
   const { products = [], deductStockForOrder } = useContext(ProductContext);
   const { settings } = useContext(StoreSettingsContext);
   const navigate = useNavigate();
@@ -102,6 +104,31 @@ function Checkout() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+
+    if (user && !isUserActive(user)) {
+      setCheckoutFeedback({
+        type: "error",
+        title: "Account unavailable for checkout",
+        messages: [
+          "This customer account has been deactivated or archived and cannot place new orders.",
+        ],
+      });
+      return;
+    }
+
+    const checkoutEligibility = isCustomerBlockedFromCheckout(
+      user?.email || formData.email,
+      users,
+      customerLifecycle
+    );
+    if (checkoutEligibility.blocked) {
+      setCheckoutFeedback({
+        type: "error",
+        title: "Account unavailable for checkout",
+        messages: [checkoutEligibility.reason],
+      });
+      return;
+    }
 
     const validation = validateCheckoutCart(cart, products);
 

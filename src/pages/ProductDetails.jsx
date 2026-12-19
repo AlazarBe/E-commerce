@@ -12,8 +12,8 @@ import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import {
   computeProductStock,
   getCartItemId,
-  getSafeImage,
 } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import { formatStoreCurrency } from "../utils/storeSettingsUtils";
 function ProductDetails() {
   const { questions, addQuestion } = useContext(QuestionContext);
@@ -423,7 +423,7 @@ function ProductDetails() {
           >
             {isWishlisted ? "♥" : "♡"}
           </button>
-          <img className="h-[220px] w-full object-contain [mix-blend-mode:multiply] min-[481px]:h-[270px] md:h-[350px]" src={getSafeImage(product.image)} alt={product.name} />
+          <ProductImage className="h-[220px] w-full object-contain min-[481px]:h-[270px] md:h-[350px]" src={product.image} alt={product.name} />
         </div>
 
         <div className="flex min-w-0 flex-col justify-center min-[761px]:max-w-[600px]">
@@ -901,7 +901,9 @@ function ProductDetails() {
               className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 text-slate-800 transition hover:-translate-y-1 hover:shadow-lg"
               key={item.id}
             >
-              <img className="mb-3 h-40 w-full object-contain" src={getSafeImage(item.image)} alt={item.name} />
+              <div className="product-image-surface mb-3 flex h-40 w-full items-center justify-center overflow-hidden rounded-xl p-2">
+                <ProductImage className="h-full w-full object-contain" src={item.image} alt={item.name} />
+              </div>
 
               <h3 className="m-0 text-base font-semibold">{item.name}</h3>
 

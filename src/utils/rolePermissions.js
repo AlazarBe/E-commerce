@@ -37,7 +37,10 @@ export const PERMISSIONS = {
   MANAGE_ORDERS: "manage_orders",
   VIEW_INVOICES: "view_invoices",
   VIEW_CUSTOMERS: "view_customers",
+  MANAGE_CUSTOMERS: "manage_customers",
+  DELETE_CUSTOMERS: "delete_customers",
   MANAGE_QUESTIONS: "manage_questions",
+  MANAGE_REVIEWS: "manage_reviews",
   MANAGE_SETTINGS: "manage_settings",
   MANAGE_USERS: "manage_users",
   VIEW_ACTIVITY_LOGS: "view_activity_logs",
@@ -54,7 +57,10 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.MANAGE_ORDERS,
     PERMISSIONS.VIEW_INVOICES,
     PERMISSIONS.VIEW_CUSTOMERS,
+    PERMISSIONS.MANAGE_CUSTOMERS,
+    PERMISSIONS.DELETE_CUSTOMERS,
     PERMISSIONS.MANAGE_QUESTIONS,
+    PERMISSIONS.MANAGE_REVIEWS,
     PERMISSIONS.MANAGE_SETTINGS,
     PERMISSIONS.MANAGE_USERS,
     PERMISSIONS.VIEW_ACTIVITY_LOGS,
@@ -69,7 +75,9 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.MANAGE_ORDERS,
     PERMISSIONS.VIEW_INVOICES,
     PERMISSIONS.VIEW_CUSTOMERS,
+    PERMISSIONS.MANAGE_CUSTOMERS,
     PERMISSIONS.MANAGE_QUESTIONS,
+    PERMISSIONS.MANAGE_REVIEWS,
   ],
   [ROLES.INVENTORY_STAFF]: [
     PERMISSIONS.MANAGE_PRODUCTS,
@@ -134,8 +142,14 @@ export const getRoleLabel = (role) => {
  */
 export const isUserActive = (user) => {
   if (!user || typeof user !== "object") return false;
-  if (user.isActive === false) return false;
-  if (typeof user.status === "string" && user.status.trim().toLowerCase() === "inactive") {
+  if (user.isActive === false || user.isArchived === true) return false;
+  const normalizedStatus =
+    typeof user.status === "string" ? user.status.trim().toLowerCase() : "";
+  if (
+    normalizedStatus === "inactive" ||
+    normalizedStatus === "deactivated" ||
+    normalizedStatus === "archived"
+  ) {
     return false;
   }
   return true;
@@ -195,6 +209,11 @@ export const ADMIN_NAV_ITEMS = [
     to: "/admin/questions",
     label: "Questions",
     permission: PERMISSIONS.MANAGE_QUESTIONS,
+  },
+  {
+    to: "/admin/reviews",
+    label: "Reviews",
+    permission: PERMISSIONS.MANAGE_REVIEWS,
   },
   {
     to: "/admin/users",

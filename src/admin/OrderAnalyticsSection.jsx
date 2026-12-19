@@ -19,7 +19,7 @@ import {
   parseOrderDate,
 } from "../utils/analyticsUtils";
 import { formatCurrency } from "../utils/invoiceUtils";
-import { getSafeImage } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import RevenueChart from "./RevenueChart";
 
 const PRESET_OPTIONS = [
@@ -457,15 +457,11 @@ function OrderAnalyticsSection({ orders = [], products = [] }) {
                       </td>
                       <td>
                         <div className="product-table-cell flex min-w-[220px] items-center gap-3.5">
-                          <div className="product-thumb-wrap relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-slate-100 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
-                            <img
-                              src={getSafeImage(item.image)}
+                          <div className="product-thumb-wrap product-image-surface relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-slate-100 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
+                            <ProductImage
+                              src={item.image}
                               alt={item.name}
                               className="product-table-thumb block h-full w-full object-cover"
-                              onError={(e) => {
-                                e.target.onerror = null;
-                                e.target.src = getSafeImage("");
-                              }}
                             />
                           </div>
                           <div className="product-cell-meta flex flex-col gap-0.5">

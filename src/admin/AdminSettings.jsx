@@ -253,7 +253,6 @@ function AdminSettings() {
                 Store Name <span className="field-required ml-0.5 text-red-600">*</span>
               </label>
               <input
-                className="h-[18px] w-[18px] cursor-pointer accent-blue-600"
                 id="storeName"
                 type="text"
                 value={draft.storeName}

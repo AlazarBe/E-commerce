@@ -23,6 +23,7 @@ import {
   canChangeStaffRole,
   canDeleteStaffUser,
   canToggleStaffStatus,
+  canUpdateStaffUser,
   filterStaffUsers,
   normalizeUserEmail,
   validateStaffInput,
@@ -621,6 +622,11 @@ function AdminUsers() {
                     staff,
                     staffUsers
                   );
+                  const editGuard = canUpdateStaffUser(
+                    currentUser,
+                    staff,
+                    staffUsers
+                  );
 
                   return (
                     <tr key={staff.email}>
@@ -708,6 +714,12 @@ function AdminUsers() {
                           <button
                             type="button"
                             className={`admin-action-btn view-btn ${ADMIN_ACTION_BUTTON_CLASSES} ${ADMIN_ACTION_VIEW_CLASSES}`}
+                            disabled={!editGuard.allowed}
+                            title={
+                              editGuard.allowed
+                                ? "Edit staff account"
+                                : editGuard.reason
+                            }
                             onClick={() => handleOpenEdit(staff)}
                           >
                             Edit

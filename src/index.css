@@ -1051,8 +1051,14 @@
     background-color: #1e293b !important;
   }
 
+  .product-image-surface,
+  html[data-theme="dark"] .product-image-surface {
+    background-color: #f8fafc !important;
+  }
+
   html[data-theme="dark"] .theme-product-image-panel {
-    background: radial-gradient(ellipse at 50% 45%, #1e293b 0%, #111827 70%), #0b1120 !important;
+    background: radial-gradient(ellipse at 50% 45%, #ffffff 0%, #f8faff 70%), #f5f7fb !important;
+    border-color: #334155;
   }
 
   html[data-theme="dark"] .compare-table tbody tr:hover > td,

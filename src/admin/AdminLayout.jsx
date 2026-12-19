@@ -15,6 +15,7 @@ const ADMIN_PAGE_LABELS = {
   orders: "Orders",
   customers: "Customers",
   questions: "Customer Questions",
+  reviews: "Customer Reviews",
   users: "Staff & Roles",
   "activity-logs": "Activity Logs",
   settings: "Store Settings",

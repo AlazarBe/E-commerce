@@ -7,9 +7,9 @@ import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import { Link } from "react-router-dom";
 import {
   computeProductStock,
-  getSafeImage,
   hasProductVariants,
 } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import {
   buildReviewStatsMap,
   getProductPricing,
@@ -183,9 +183,9 @@ function Compare() {
 
                       <Link
                         to={`/products/${product.id}`}
-                        className="relative mb-3 block h-[150px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white min-[769px]:h-[180px]"
+                        className="product-image-surface relative mb-3 block h-[150px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white min-[769px]:h-[180px]"
                       >
-                        <img className="box-border h-full w-full object-contain p-2.5 transition-transform duration-300 hover:scale-[1.06]" src={getSafeImage(product.image)} alt={product.name} />
+                        <ProductImage className="box-border h-full w-full object-contain p-2.5 transition-transform duration-300 hover:scale-[1.06]" src={product.image} alt={product.name} />
                         {discountPercent && (
                           <span className="absolute top-2 left-2 rounded-[5px] bg-red-700 px-1.5 py-[3px] text-[10px] font-bold text-white">
                             -{discountPercent}%

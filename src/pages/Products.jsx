@@ -10,9 +10,9 @@ import { ProductContext } from "../contexts/productContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import {
   computeProductStock,
-  getSafeImage,
   hasProductVariants,
 } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import {
   buildReviewStatsMap,
   getProductPricing,
@@ -220,10 +220,10 @@ function Products({ routeSearch } = {}) {
                   </span>
                 </div>
                 <Link
-                  className="group flex h-56 w-full items-center justify-center overflow-hidden bg-slate-100"
+                  className="product-image-surface group flex h-56 w-full items-center justify-center overflow-hidden bg-slate-100"
                   to={`/products/${product.id}`}
                 >
-                  <img className="h-full w-full object-cover transition duration-500 group-hover:scale-105" src={getSafeImage(product.image)} alt={product.name} />
+                  <ProductImage className="h-full w-full object-cover transition duration-500 group-hover:scale-105" src={product.image} alt={product.name} />
                 </Link>
 
                 <div className="flex flex-1 flex-col p-5">

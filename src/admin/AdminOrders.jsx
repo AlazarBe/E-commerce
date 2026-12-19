@@ -5,11 +5,14 @@ import {
 } from "./adminButtonClasses";
 import { Link } from "react-router-dom";
 import { OrderContext } from "../contexts/orderContext";
+import { AuthContext } from "../contexts/authContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import {
   getAvailableOrderStatusTransitions,
   getKnownOrderStatus,
+  isAllowedOrderStatusTransition,
 } from "../utils/orderStatusUtils";
+import { hasPermission, PERMISSIONS } from "../utils/rolePermissions";
 import {
   isValidOrderMoney,
   normalizeOrderItems,
@@ -23,10 +26,17 @@ const getDisplayStatus = (order) =>
   "Unknown";
 
 function AdminOrders() {
-  const { orders = [], updateOrderStatus } = useContext(OrderContext);
+  const { orders = [], updateOrderStatus, cancelOrder } = useContext(OrderContext);
+  const authContext = useContext(AuthContext);
+  const user = authContext?.user;
   const { settings } = useContext(StoreSettingsContext);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [orderFeedback, setOrderFeedback] = useState(null);
+  const canManageOrders =
+    authContext === undefined
+      ? true
+      : hasPermission(user, PERMISSIONS.MANAGE_ORDERS);
 
   const statuses = useMemo(
     () => [...new Set(orders.map(getDisplayStatus))].sort(),
@@ -77,6 +87,18 @@ function AdminOrders() {
           </span>
         </div>
       </div>
+
+      {orderFeedback && (
+        <div
+          role={orderFeedback.type === "error" ? "alert" : "status"}
+          className={`mb-4 rounded-xl border px-4 py-3 text-sm font-semibold ${orderFeedback.type === "error"
+            ? "border-red-200 bg-red-50 text-red-700"
+            : "border-emerald-200 bg-emerald-50 text-emerald-700"
+            }`}
+        >
+          {orderFeedback.message}
+        </div>
+      )}
 
       <section className="products-table-card w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)] transition-colors hover:border-gray-300" aria-label="Order management">
         <div className="products-table-header flex flex-col gap-[18px] border-b border-slate-100 px-7 py-[22px] max-[768px]:px-5 max-[768px]:py-[18px]">
@@ -171,6 +193,10 @@ function AdminOrders() {
                   const nextStatuses = getAvailableOrderStatusTransitions(
                     order.status
                   );
+                  const invoiceNumber = getInvoiceNumber(
+                    order,
+                    settings.invoicePrefix
+                  );
                   const customerName =
                     order.customer?.fullName ||
                     order.customer?.name ||
@@ -187,7 +213,7 @@ function AdminOrders() {
                         <div className="admin-order-cell flex flex-col items-start gap-[5px]">
                           <span className="admin-order-id inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-1 font-mono text-xs font-bold tracking-[0.02em] text-slate-800">#{order.id}</span>
                           <span className="admin-order-invoice-number text-xs text-slate-500">
-                            {getInvoiceNumber(order, settings.invoicePrefix)}
+                            {invoiceNumber}
                           </span>
                           {orderItems.items.length > 0 && (
                             <details className="admin-order-details mt-[5px] text-xs text-blue-700">
@@ -207,8 +233,8 @@ function AdminOrders() {
                                     variant.size && `Size: ${variant.size}`,
                                     variant.color && `Color: ${variant.color}`,
                                     variant.id &&
-                                      variant.id !== item.id &&
-                                      `Variant: ${variant.id}`,
+                                    variant.id !== item.id &&
+                                    `Variant: ${variant.id}`,
                                   ]
                                     .filter(Boolean)
                                     .join(" · ");
@@ -285,7 +311,7 @@ function AdminOrders() {
                             <span className="admin-order-cancelled text-xs font-bold text-red-700">
                               Cancelled
                             </span>
-                          ) : nextStatuses.length > 0 ? (
+                          ) : canManageOrders && nextStatuses.length > 0 ? (
                             <label className="admin-order-status-control">
                               <span className="sr-only">
                                 Change status for order {order.id}
@@ -293,9 +319,20 @@ function AdminOrders() {
                               <select
                                 className="max-w-[180px] min-h-[34px] rounded-md border border-slate-300 bg-white px-[9px] py-1.5 text-xs text-slate-700 focus-visible:outline-2 focus-visible:outline-blue-500"
                                 value={currentStatus}
-                                onChange={(event) =>
-                                  updateOrderStatus(order.id, event.target.value)
-                                }
+                                onChange={(event) => {
+                                  const changed = updateOrderStatus(order.id, event.target.value);
+                                  if (!changed) {
+                                    setOrderFeedback({
+                                      type: "error",
+                                      message: "Order status could not be updated.",
+                                    });
+                                  } else {
+                                    setOrderFeedback({
+                                      type: "success",
+                                      message: `Order ${invoiceNumber} moved to ${event.target.value}.`,
+                                    });
+                                  }
+                                }}
                               >
                                 <option value={currentStatus}>
                                   {currentStatus}
@@ -308,6 +345,40 @@ function AdminOrders() {
                               </select>
                             </label>
                           ) : null}
+                          {canManageOrders &&
+                            isAllowedOrderStatusTransition(currentStatus, "Cancelled") && (
+                              <button
+                                type="button"
+                                className="inline-flex min-h-[34px] items-center rounded-lg border border-rose-200 bg-rose-50 px-[11px] py-[7px] text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-600 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
+                                onClick={() => {
+                                  if (
+                                    typeof window !== "undefined" &&
+                                    typeof window.confirm === "function" &&
+                                    !window.confirm(
+                                      `Cancel order ${invoiceNumber} and restore its stock?`
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  const result = cancelOrder(order.id);
+                                  if (result?.success) {
+                                    setOrderFeedback({
+                                      type: "success",
+                                      message: `Order ${invoiceNumber} was cancelled and stock was restored.`,
+                                    });
+                                  } else {
+                                    setOrderFeedback({
+                                      type: "error",
+                                      message:
+                                        result?.reason ||
+                                        "Order could not be cancelled.",
+                                    });
+                                  }
+                                }}
+                              >
+                                Cancel Order
+                              </button>
+                            )}
                           <Link
                             to={`/admin/orders/${order.id}/invoice`}
                             className="admin-order-invoice-btn inline-flex min-h-[34px] items-center rounded-lg bg-blue-600 px-[11px] py-[7px] text-xs font-semibold text-white no-underline transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"

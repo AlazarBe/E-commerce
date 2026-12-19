@@ -6,9 +6,9 @@ import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import { Link } from "react-router-dom";
 import {
   computeProductStock,
-  getSafeImage,
   hasProductVariants,
 } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
 import { formatStoreCurrency } from "../utils/storeSettingsUtils";
 
 function WishList() {
@@ -88,19 +88,19 @@ function WishList() {
               >
                 {liveProduct ? (
                   <Link
-                    className="block h-[200px] overflow-hidden bg-slate-100 min-[601px]:h-[230px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="product-image-surface block h-[200px] overflow-hidden bg-slate-100 min-[601px]:h-[230px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                     to={`/products/${liveProduct.id}`}
                   >
-                    <img
-                      src={getSafeImage(liveProduct.image)}
+                    <ProductImage
+                      src={liveProduct.image}
                       alt={liveProduct.name}
                       className="block h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.035]"
                     />
                   </Link>
                 ) : (
-                  <div className="block h-[200px] overflow-hidden bg-slate-100 min-[601px]:h-[230px]">
-                    <img
-                      src={getSafeImage(displayProduct.image)}
+                  <div className="product-image-surface block h-[200px] overflow-hidden bg-slate-100 min-[601px]:h-[230px]">
+                    <ProductImage
+                      src={displayProduct.image}
                       alt={displayProduct.name || "Unavailable product"}
                       className="block h-full w-full object-cover"
                     />

@@ -18,12 +18,18 @@ import { AuthContext } from "../contexts/authContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import {
     computeProductStock,
-    getSafeImage,
     DEFAULT_PRODUCT_IMAGE,
     hasProductVariants,
     isValidNonNegativeWholeStock,
     validateVariantStocks,
 } from "../utils/variantUtils";
+import ProductImage from "../components/ProductImage";
+import {
+    deleteProductImageIfUnreferenced,
+    isStoredImageRef,
+    processProductImageFile,
+    saveProductImage,
+} from "../utils/imageStorageUtils";
 import {
     planBulkProductEdit,
     planInventoryCsvImport,
@@ -85,9 +91,14 @@ function AdminProducts() {
         addStockMovement,
     } = useContext(ProductContext);
     const importFileRef = useRef(null);
+    const imageFileInputRef = useRef(null);
 
     const [newProduct, setNewProduct] = useState(EMPTY_PRODUCT_FORM);
     const [editingProductId, setEditingProductId] = useState(null);
+    const [pendingUploadedImage, setPendingUploadedImage] = useState(null);
+    const [imageUploadError, setImageUploadError] = useState("");
+    const [isProcessingImage, setIsProcessingImage] = useState(false);
+    const [isSavingProduct, setIsSavingProduct] = useState(false);
     const [variantType, setVariantType] = useState("none");
     const [variants, setVariants] = useState([]);
     const [variantError, setVariantError] = useState(null);
@@ -154,12 +165,82 @@ function AdminProducts() {
         }));
     };
 
+    const clearPendingUploadedImage = () => {
+        setPendingUploadedImage((prev) => {
+            if (prev?.previewUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+                try {
+                    URL.revokeObjectURL(prev.previewUrl);
+                } catch {
+                    // Ignore revoke errors
+                }
+            }
+            return null;
+        });
+        setImageUploadError("");
+        setIsProcessingImage(false);
+        if (imageFileInputRef.current) {
+            imageFileInputRef.current.value = "";
+        }
+    };
+
+    const handleImageFileChange = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setIsProcessingImage(true);
+        setImageUploadError("");
+
+        try {
+            const processed = await processProductImageFile(file);
+            if (!processed.success) {
+                setImageUploadError(processed.error || "Invalid image file.");
+                showToast(processed.error || "Invalid image file.", "error");
+                if (imageFileInputRef.current) {
+                    imageFileInputRef.current.value = "";
+                }
+                return;
+            }
+
+            const previewUrl =
+                typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+                    ? URL.createObjectURL(processed.blob)
+                    : "";
+
+            setPendingUploadedImage((prev) => {
+                if (prev?.previewUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+                    try {
+                        URL.revokeObjectURL(prev.previewUrl);
+                    } catch {
+                        // Ignore revoke errors
+                    }
+                }
+                return {
+                    ...processed,
+                    fileName: file.name || "uploaded-image",
+                    previewUrl,
+                };
+            });
+            setImageUploadError("");
+        } finally {
+            setIsProcessingImage(false);
+        }
+    };
+
+    const handleRemoveSelectedImage = () => {
+        clearPendingUploadedImage();
+        setNewProduct((prev) => ({
+            ...prev,
+            image: "",
+        }));
+    };
+
     const resetProductFormState = () => {
         setEditingProductId(null);
         setNewProduct(EMPTY_PRODUCT_FORM);
         setVariantType("none");
         setVariants([]);
         setVariantError(null);
+        clearPendingUploadedImage();
     };
 
     const handleOpenAddForm = () => {
@@ -172,8 +253,12 @@ function AdminProducts() {
         setShowAddForm(false);
     };
 
-    const handleAddProduct = (e) => {
+    const handleAddProduct = async (e) => {
         e.preventDefault();
+
+        if (isProcessingImage || isSavingProduct) {
+            return;
+        }
 
         if (!newProduct.name.trim()) {
             showToast("Please enter a product name.", "error");
@@ -233,12 +318,36 @@ function AdminProducts() {
             finalStock = Math.max(0, parseInt(newProduct.stock, 10) || 0);
         }
 
+        let finalImage = newProduct.image.trim() || DEFAULT_PRODUCT_IMAGE;
+        if (pendingUploadedImage) {
+            setIsSavingProduct(true);
+            try {
+                const saveResult = await saveProductImage(pendingUploadedImage.blob, {
+                    mimeType: pendingUploadedImage.mimeType,
+                    width: pendingUploadedImage.width,
+                    height: pendingUploadedImage.height,
+                    fileName: pendingUploadedImage.fileName,
+                });
+                if (!saveResult.success) {
+                    const msg =
+                        saveResult.error ||
+                        "Could not save uploaded image. Please try again.";
+                    setImageUploadError(msg);
+                    showToast(msg, "error");
+                    return;
+                }
+                finalImage = saveResult.ref;
+            } finally {
+                setIsSavingProduct(false);
+            }
+        }
+
         const createdProduct = {
             id: Date.now(),
             name: newProduct.name.trim(),
             price: validatedPrice,
             category: newProduct.category || "Electronics",
-            image: newProduct.image.trim() || DEFAULT_PRODUCT_IMAGE,
+            image: finalImage,
             stock: finalStock,
             variants: productVariants,
             featured: false,
@@ -297,14 +406,15 @@ function AdminProducts() {
             setVariantType("none");
         }
         setVariantError(null);
+        clearPendingUploadedImage();
 
         setShowAddForm(true);
     };
 
-    const handleUpdateProduct = (e) => {
+    const handleUpdateProduct = async (e) => {
         e.preventDefault();
 
-        if (editingProductId === null) {
+        if (editingProductId === null || isProcessingImage || isSavingProduct) {
             return;
         }
 
@@ -373,21 +483,56 @@ function AdminProducts() {
         const updatedName = newProduct.name.trim();
         const updatedCategory = newProduct.category || existingProduct?.category || "Electronics";
 
-        setProductList((prevProducts) =>
-            prevProducts.map((product) =>
-                product.id === targetProductId
-                    ? {
-                        ...product,
-                        name: updatedName,
-                        price: updatedPrice,
-                        category: updatedCategory,
-                        image: newProduct.image.trim() || DEFAULT_PRODUCT_IMAGE,
-                        stock: finalStock,
-                        variants: productVariants,
-                    }
-                    : product
-            )
+        let finalImage = newProduct.image.trim() || DEFAULT_PRODUCT_IMAGE;
+        if (pendingUploadedImage) {
+            setIsSavingProduct(true);
+            try {
+                const saveResult = await saveProductImage(pendingUploadedImage.blob, {
+                    mimeType: pendingUploadedImage.mimeType,
+                    width: pendingUploadedImage.width,
+                    height: pendingUploadedImage.height,
+                    fileName: pendingUploadedImage.fileName,
+                });
+                if (!saveResult.success) {
+                    const msg =
+                        saveResult.error ||
+                        "Could not save uploaded image. Please try again.";
+                    setImageUploadError(msg);
+                    showToast(msg, "error");
+                    return;
+                }
+                finalImage = saveResult.ref;
+            } finally {
+                setIsSavingProduct(false);
+            }
+        }
+
+        const updatedProducts = productList.map((product) =>
+            product.id === targetProductId
+                ? {
+                    ...product,
+                    name: updatedName,
+                    price: updatedPrice,
+                    category: updatedCategory,
+                    image: finalImage,
+                    stock: finalStock,
+                    variants: productVariants,
+                }
+                : product
         );
+
+        setProductList(updatedProducts);
+
+        if (
+            existingProduct?.image &&
+            isStoredImageRef(existingProduct.image) &&
+            existingProduct.image !== finalImage
+        ) {
+            void deleteProductImageIfUnreferenced(
+                existingProduct.image,
+                updatedProducts
+            );
+        }
 
         logActivity({
             actor: currentUser,
@@ -416,7 +561,14 @@ function AdminProducts() {
     const handleDeleteProduct = (id, name) => {
         if (window.confirm(`Are you sure you want to remove "${name}" from the store?`)) {
             const targetProduct = productList.find((product) => product.id === id);
-            setProductList((prev) => prev.filter((product) => product.id !== id));
+            const remainingProducts = productList.filter((product) => product.id !== id);
+            setProductList(remainingProducts);
+            if (targetProduct?.image && isStoredImageRef(targetProduct.image)) {
+                void deleteProductImageIfUnreferenced(
+                    targetProduct.image,
+                    remainingProducts
+                );
+            }
             if (editingProductId === id) {
                 handleCancelEdit();
             }
@@ -478,12 +630,20 @@ function AdminProducts() {
         const targetProducts = productList.filter((product) =>
             selectedProductIds.includes(product.id)
         );
-
-        setProductList((prevProducts) =>
-            prevProducts.filter(
-                (product) => !selectedProductIds.includes(product.id)
-            )
+        const remainingProducts = productList.filter(
+            (product) => !selectedProductIds.includes(product.id)
         );
+
+        setProductList(remainingProducts);
+
+        for (const deletedProduct of targetProducts) {
+            if (deletedProduct?.image && isStoredImageRef(deletedProduct.image)) {
+                void deleteProductImageIfUnreferenced(
+                    deletedProduct.image,
+                    remainingProducts
+                );
+            }
+        }
 
         const deletedCount = selectedProductIds.length;
 
@@ -1265,19 +1425,63 @@ function AdminProducts() {
                                 />
                             </div>
 
-                            {/* Image URL */}
-                            <div className="form-group">
+                            {/* Image URL & Device Upload */}
+                            <div className="form-group form-group-full">
                                 <label htmlFor="product-image">
-                                    Image URL <span className="field-optional ml-1 text-xs font-normal text-slate-500">(optional)</span>
+                                    Product Image <span className="field-optional ml-1 text-xs font-normal text-slate-500">(URL or upload from device, optional)</span>
                                 </label>
-                                <input
-                                    id="product-image"
-                                    name="image"
-                                    type="url"
-                                    placeholder="https://images.unsplash.com/... (or leave blank for demo image)"
-                                    value={newProduct.image}
-                                    onChange={handleChange}
-                                />
+                                <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+                                    <input
+                                        id="product-image"
+                                        name="image"
+                                        type="url"
+                                        placeholder="https://images.unsplash.com/... (or upload below)"
+                                        value={isStoredImageRef(newProduct.image) ? "" : newProduct.image}
+                                        onChange={(e) => {
+                                            clearPendingUploadedImage();
+                                            handleChange(e);
+                                        }}
+                                    />
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <input
+                                            ref={imageFileInputRef}
+                                            id="product-image-upload"
+                                            type="file"
+                                            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                            className="sr-only"
+                                            onChange={handleImageFileChange}
+                                        />
+                                        <button
+                                            type="button"
+                                            className={`admin-btn-secondary ${ADMIN_SECONDARY_BUTTON_CLASSES}`}
+                                            disabled={isProcessingImage}
+                                            onClick={() => imageFileInputRef.current?.click()}
+                                        >
+                                            {isProcessingImage
+                                                ? "Processing..."
+                                                : pendingUploadedImage || isStoredImageRef(newProduct.image)
+                                                  ? "Replace Image"
+                                                  : "Upload from Device"}
+                                        </button>
+                                        {(pendingUploadedImage || (newProduct.image && newProduct.image.trim())) && (
+                                            <button
+                                                type="button"
+                                                className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} ${ADMIN_ACTION_DELETE_CLASSES}`}
+                                                onClick={handleRemoveSelectedImage}
+                                            >
+                                                Remove Image
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                                <p className="mt-1.5 text-xs text-slate-500">
+                                    Supports JPG, PNG, or WebP up to 5 MB. Large images are automatically resized and compressed in browser storage.
+                                </p>
+                                {imageUploadError && (
+                                    <p role="alert" className="mt-1.5 text-xs font-semibold text-red-600">
+                                        {imageUploadError}
+                                    </p>
+                                )}
                             </div>
 
                             {/* Variant Editor Component */}
@@ -1293,19 +1497,38 @@ function AdminProducts() {
                             </div>
                         </div>
 
-                        {/* Live Image Preview if link entered */}
-                        {newProduct.image && newProduct.image.trim() ? (
-                            <div className="form-image-preview mt-[18px] flex items-center gap-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-[18px] py-[14px]">
+                        {/* Live Image Preview */}
+                        {pendingUploadedImage?.previewUrl || (newProduct.image && newProduct.image.trim()) ? (
+                            <div className="form-image-preview mt-[18px] flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-[18px] py-[14px]">
                                 <span className="preview-label text-[13px] font-semibold text-gray-600">Image Preview:</span>
-                                <div className="preview-thumb-box h-[60px] w-[60px] overflow-hidden rounded-lg border border-slate-200 bg-white">
-                                    <img
-                                        className="h-full w-full object-cover"
-                                        src={getSafeImage(newProduct.image)}
-                                        alt="Preview"
-                                        onError={(e) => {
-                                            e.target.style.display = "none";
-                                        }}
-                                    />
+                                <div className="preview-thumb-box product-image-surface h-[68px] w-[68px] overflow-hidden rounded-lg border border-slate-200 bg-white">
+                                    {pendingUploadedImage?.previewUrl ? (
+                                        <img
+                                            className="h-full w-full object-cover"
+                                            src={pendingUploadedImage.previewUrl}
+                                            alt="Uploaded product preview"
+                                        />
+                                    ) : (
+                                        <ProductImage
+                                            className="h-full w-full object-cover"
+                                            src={newProduct.image}
+                                            alt="Preview"
+                                        />
+                                    )}
+                                </div>
+                                <div className="min-w-0 flex-1 text-xs text-slate-600">
+                                    {pendingUploadedImage ? (
+                                        <>
+                                            <p className="m-0 font-semibold text-slate-800">{pendingUploadedImage.fileName}</p>
+                                            <p className="m-0 mt-0.5 text-slate-500">
+                                                {pendingUploadedImage.width}×{pendingUploadedImage.height}px · {Math.max(1, Math.round(pendingUploadedImage.size / 1024))} KB ready to save
+                                            </p>
+                                        </>
+                                    ) : isStoredImageRef(newProduct.image) ? (
+                                        <p className="m-0 font-semibold text-slate-700">Uploaded device image (stored in IndexedDB)</p>
+                                    ) : (
+                                        <p className="m-0 truncate text-slate-500">{newProduct.image}</p>
+                                    )}
                                 </div>
                             </div>
                         ) : null}
@@ -1314,15 +1537,26 @@ function AdminProducts() {
                             <button
                                 type="button"
                                 className={`admin-btn-secondary ${ADMIN_SECONDARY_BUTTON_CLASSES}`}
-                                onClick={() => setNewProduct(EMPTY_PRODUCT_FORM)}
+                                onClick={() => {
+                                    clearPendingUploadedImage();
+                                    setNewProduct(EMPTY_PRODUCT_FORM);
+                                }}
                             >
                                 Clear Fields
                             </button>
 
-                            <button type="submit" className={`admin-btn-primary ${ADMIN_PRIMARY_BUTTON_CLASSES}`}>
-                                {isEditing ? "✓ Save Changes" : "✓ Add Product to Catalog"}
+                            <button
+                                type="submit"
+                                className={`admin-btn-primary ${ADMIN_PRIMARY_BUTTON_CLASSES}`}
+                                disabled={isProcessingImage || isSavingProduct}
+                            >
+                                {isSavingProduct
+                                    ? "Saving..."
+                                    : isEditing
+                                      ? "✓ Save Changes"
+                                      : "✓ Add Product to Catalog"}
                             </button>
-                            <button type="button" onClick={handleCancelEdit}>
+                            <button type="button" className={ADMIN_SECONDARY_BUTTON_CLASSES} onClick={handleCancelEdit}>
                                 Cancel
                             </button>
                         </div>
@@ -1648,15 +1882,11 @@ function AdminProducts() {
                                             {/* Product Thumbnail & Meta */}
                                             <td>
                                                 <div className="product-table-cell flex min-w-[220px] items-center gap-3.5">
-                                                    <div className="product-thumb-wrap relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-slate-100 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
-                                                        <img
-                                                            src={getSafeImage(product.image)}
+                                                    <div className="product-thumb-wrap product-image-surface relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px] border border-slate-200 bg-slate-100 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
+                                                        <ProductImage
+                                                            src={product.image}
                                                             alt={product.name}
                                                             className="product-table-thumb block h-full w-full object-cover"
-                                                            onError={(e) => {
-                                                                e.target.onerror = null;
-                                                                e.target.src = DEFAULT_PRODUCT_IMAGE;
-                                                            }}
                                                         />
                                                         {product.isnew && (
                                                             <span className="thumb-new-tag absolute bottom-0.5 left-0.5 rounded bg-blue-600 px-1 py-px text-[9px] font-extrabold tracking-[0.04em] text-white">NEW</span>
@@ -1784,6 +2014,7 @@ function AdminProducts() {
                                                     </button>
                                                     <button
                                                         type="button"
+                                                        className={`admin-action-btn view-btn ${ADMIN_ACTION_BUTTON_CLASSES} ${ADMIN_ACTION_VIEW_CLASSES}`}
                                                         onClick={() => handleEditProduct(product)}
                                                     >
                                                         Edit
@@ -1901,6 +2132,7 @@ function AdminProducts() {
                                                             />
 
                                                             <select
+                                                                className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-blue-500"
                                                                 value={adjustmentReason}
                                                                 aria-label={`Reason for stock adjustment of ${product.name}`}
                                                                 onChange={(e) => setAdjustmentReason(e.target.value)}

@@ -6,6 +6,7 @@ import Cart from "./pages/Cart";
 import Checkout from "./pages/Checkout";
 import ProductDetails from "./pages/ProductDetails";
 import Login from "./pages/Login";
+import AdminSetup from "./pages/AdminSetup";
 import OrderStatus from "./pages/OrderStatus";
 import Register from "./pages/Register";
 import Navbar from "./components/Navbar";
@@ -29,6 +30,7 @@ import AdminRoute from "./components/AdminRoute";
 import RequirePermission from "./components/RequirePermission";
 import GuestRoute from "./components/GuestRoute";
 import AdminQuestions from "./admin/AdminQuestions";
+import AdminReviews from "./admin/AdminReviews";
 import NotFound from "./pages/NotFound";
 import { PERMISSIONS } from "./utils/rolePermissions";
 function App() {
@@ -64,6 +66,14 @@ function App() {
           element={
             <GuestRoute>
               <Register />
+            </GuestRoute>
+          }
+        />
+        <Route
+          path="/admin-setup"
+          element={
+            <GuestRoute>
+              <AdminSetup />
             </GuestRoute>
           }
         />
@@ -127,6 +137,14 @@ function App() {
                 element={
                   <RequirePermission permission={PERMISSIONS.MANAGE_QUESTIONS}>
                     <AdminQuestions />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="reviews"
+                element={
+                  <RequirePermission permission={PERMISSIONS.MANAGE_REVIEWS}>
+                    <AdminReviews />
                   </RequirePermission>
                 }
               />

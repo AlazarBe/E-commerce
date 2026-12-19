@@ -1,15 +1,33 @@
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useState } from "react";
 import {
+  ADMIN_ACTION_BUTTON_CLASSES,
+  ADMIN_ACTION_DELETE_CLASSES,
   ADMIN_PRIMARY_BUTTON_CLASSES,
 } from "./adminButtonClasses";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { AuthContext } from "../contexts/authContext";
 import { OrderContext } from "../contexts/orderContext";
+import { ReviewContext } from "../contexts/reviewContext";
+import { QuestionContext } from "../contexts/questionContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
-import { getCustomerByIdentifier } from "../utils/customerUtils";
+import {
+  canPermanentlyDeleteCustomer,
+  CUSTOMER_LIFECYCLE_STATES,
+  getCustomerByIdentifier,
+  normalizeEmail,
+} from "../utils/customerUtils";
 import { getOrderAnalyticsFinancials } from "../utils/analyticsUtils";
-import { formatCurrency } from "../utils/invoiceUtils";
+import {
+  formatCurrency,
+  getInvoiceNumber,
+  getOrderPaymentMeta,
+} from "../utils/invoiceUtils";
 import { formatStoreDate } from "../utils/storeSettingsUtils";
+import { hasPermission, PERMISSIONS } from "../utils/rolePermissions";
+import {
+  getActionLabel,
+  loadActivityLogs,
+} from "../utils/activityLogUtils";
 
 const CUSTOMER_KPI_CARD_CLASSES =
   "flex flex-col gap-[5px] rounded-xl px-[18px] py-4";
@@ -28,14 +46,143 @@ const getInitials = (name) => {
 
 function AdminCustomerDetails() {
   const { customerId } = useParams();
-  const { users = [] } = useContext(AuthContext);
+  const navigate = useNavigate();
+  const {
+    user: currentUser,
+    users = [],
+    customerLifecycle,
+    deactivateCustomer,
+    reactivateCustomer,
+    archiveCustomer,
+    restoreCustomer,
+    deleteCustomer,
+  } = useContext(AuthContext);
   const { orders = [] } = useContext(OrderContext);
+  const { allReviews = [] } = useContext(ReviewContext) || {};
+  const { questions = [] } = useContext(QuestionContext) || {};
   const { settings } = useContext(StoreSettingsContext);
+  const [feedback, setFeedback] = useState(null);
+
+  const canManageCustomers = hasPermission(
+    currentUser,
+    PERMISSIONS.MANAGE_CUSTOMERS
+  );
+  const canDeleteCustomers = hasPermission(
+    currentUser,
+    PERMISSIONS.DELETE_CUSTOMERS
+  );
 
   const customer = useMemo(
-    () => getCustomerByIdentifier(users, orders, customerId),
-    [users, orders, customerId]
+    () =>
+      getCustomerByIdentifier(users, orders, customerId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [users, orders, customerId, customerLifecycle]
   );
+
+  const customerReviews = useMemo(() => {
+    if (!customer) return [];
+    const email = normalizeEmail(customer.email);
+    const customerIdStr = customer.id != null ? String(customer.id) : null;
+    return allReviews.filter((r) => {
+      if (r?.userId != null && customerIdStr !== null) {
+        return String(r.userId) === customerIdStr;
+      }
+      return Boolean(r?.userEmail && normalizeEmail(r.userEmail) === email);
+    });
+  }, [allReviews, customer]);
+
+  const customerQuestions = useMemo(() => {
+    if (!customer) return [];
+    const email = normalizeEmail(customer.email);
+    const customerIdStr = customer.id != null ? String(customer.id) : null;
+    return questions.filter((q) => {
+      if (q?.userId != null && customerIdStr !== null) {
+        return String(q.userId) === customerIdStr;
+      }
+      return Boolean(q?.userEmail && normalizeEmail(q.userEmail) === email);
+    });
+  }, [questions, customer]);
+
+  const customerActivity = useMemo(() => {
+    if (!customer) return [];
+    const email = normalizeEmail(customer.email);
+    return loadActivityLogs()
+      .filter(
+        (log) =>
+          log?.entityType === "customer" &&
+          (normalizeEmail(log?.metadata?.customerEmail) === email ||
+            normalizeEmail(log?.entityId) === email ||
+            String(log?.entityId) === String(customer.id))
+      )
+      .slice(0, 20);
+  }, [customer]);
+
+  const deleteGuard = useMemo(
+    () =>
+      canPermanentlyDeleteCustomer(customer, orders, {
+        reviews: allReviews,
+        questions,
+      }),
+    [customer, orders, allReviews, questions]
+  );
+
+  const handleLifecycleAction = (action) => {
+    if (!customer) return;
+    const handlers = {
+      deactivate: deactivateCustomer,
+      reactivate: reactivateCustomer,
+      archive: archiveCustomer,
+      restore: restoreCustomer,
+    };
+    const prompts = {
+      deactivate: `Deactivate ${customer.name}?`,
+      reactivate: `Reactivate ${customer.name}?`,
+      archive: `Archive ${customer.name}?`,
+      restore: `Restore ${customer.name}?`,
+    };
+    if (
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function" &&
+      !window.confirm(prompts[action])
+    ) {
+      return;
+    }
+    const result = handlers[action]?.(customer.email);
+    setFeedback({
+      type: result?.success ? "success" : "error",
+      message: result?.message || "Action failed.",
+    });
+  };
+
+  const handleDelete = () => {
+    if (!customer) return;
+    if (!deleteGuard.allowed) {
+      setFeedback({ type: "error", message: deleteGuard.reason });
+      return;
+    }
+    if (
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function" &&
+      !window.confirm(
+        `Permanently delete ${customer.name} (${customer.email})? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    const result = deleteCustomer(customer.email, {
+      orders,
+      reviews: allReviews,
+      questions,
+    });
+    if (result?.success) {
+      navigate("/admin/customers", { replace: true });
+    } else {
+      setFeedback({
+        type: "error",
+        message: result?.message || "Could not permanently delete customer.",
+      });
+    }
+  };
 
   if (!customer) {
     return (
@@ -86,7 +233,75 @@ function AdminCustomerDetails() {
               <p className="customer-profile-subtitle mt-1 mb-0 text-sm text-gray-500">{customer.email}</p>
             </div>
           </div>
+
+          {(canManageCustomers || canDeleteCustomers) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canManageCustomers &&
+                customer.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ACTIVE && (
+                  <button
+                    type="button"
+                    className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100`}
+                    onClick={() => handleLifecycleAction("deactivate")}
+                  >
+                    Deactivate Customer
+                  </button>
+                )}
+              {canManageCustomers &&
+                customer.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.DEACTIVATED && (
+                  <button
+                    type="button"
+                    className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}
+                    onClick={() => handleLifecycleAction("reactivate")}
+                  >
+                    Reactivate Customer
+                  </button>
+                )}
+              {canManageCustomers &&
+                customer.lifecycleStatus !== CUSTOMER_LIFECYCLE_STATES.ARCHIVED && (
+                  <button
+                    type="button"
+                    className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-slate-200 bg-white text-slate-700 hover:bg-slate-100`}
+                    onClick={() => handleLifecycleAction("archive")}
+                  >
+                    Archive Customer
+                  </button>
+                )}
+              {canManageCustomers &&
+                customer.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ARCHIVED && (
+                  <button
+                    type="button"
+                    className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}
+                    onClick={() => handleLifecycleAction("restore")}
+                  >
+                    Restore Customer
+                  </button>
+                )}
+              {canDeleteCustomers && (
+                <button
+                  type="button"
+                  className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} ${ADMIN_ACTION_DELETE_CLASSES}`}
+                  onClick={handleDelete}
+                  title={deleteGuard.reason || "Permanently delete customer"}
+                >
+                  Delete Permanently
+                </button>
+              )}
+            </div>
+          )}
         </div>
+
+        {feedback && (
+          <div
+            role={feedback.type === "error" ? "alert" : "status"}
+            className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${
+              feedback.type === "error"
+                ? "border-red-200 bg-red-50 text-red-700"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700"
+            }`}
+          >
+            {feedback.message}
+          </div>
+        )}
 
         <div className="customer-info-grid grid grid-cols-1 gap-4 min-[641px]:grid-cols-2 min-[1025px]:grid-cols-4">
           <div className="customer-info-item flex flex-col gap-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-[14px]">
@@ -290,6 +505,127 @@ function AdminCustomerDetails() {
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      {/* Payment & Invoice History */}
+      <section className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
+        <div className="border-b border-slate-100 px-7 py-5">
+          <h2 className="m-0 mb-1 text-lg font-extrabold text-gray-900">Payment History</h2>
+          <p className="m-0 text-[13px] text-gray-500">
+            Invoice and payment status summary across this customer&rsquo;s orders.
+          </p>
+        </div>
+        {customer.orders.length === 0 ? (
+          <p className="px-7 py-8 text-sm text-gray-500">No payment transactions recorded.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[600px] border-collapse text-left [&_thead_th]:border-b [&_thead_th]:border-gray-200 [&_thead_th]:bg-gray-50 [&_thead_th]:px-6 [&_thead_th]:py-3 [&_thead_th]:text-[11px] [&_thead_th]:font-bold [&_thead_th]:uppercase [&_thead_th]:text-gray-500 [&_tbody_td]:border-b [&_tbody_td]:border-gray-100 [&_tbody_td]:px-6 [&_tbody_td]:py-3.5 [&_tbody_td]:text-sm">
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Date</th>
+                  <th>Payment Status</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {customer.orders.map((order) => {
+                  const payment = getOrderPaymentMeta(order);
+                  const fin = getOrderAnalyticsFinancials(order);
+                  return (
+                    <tr key={`pay-${order.id}`}>
+                      <td className="font-mono text-xs font-bold text-slate-800">
+                        {getInvoiceNumber(order, settings.invoicePrefix)}
+                      </td>
+                      <td className="text-gray-600">
+                        {formatStoreDate(order.date, settings, "N/A")}
+                      </td>
+                      <td className="font-semibold text-slate-700">
+                        {payment.paymentStatusLabel}
+                      </td>
+                      <td className="font-bold text-slate-900">
+                        {formatCurrency(fin.orderTotal, settings)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Reviews & Questions */}
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
+          <h2 className="m-0 mb-1 text-lg font-extrabold text-gray-900">
+            Reviews ({customerReviews.length})
+          </h2>
+          <p className="m-0 mb-4 text-[13px] text-gray-500">Product reviews associated with this customer.</p>
+          {customerReviews.length === 0 ? (
+            <p className="text-sm text-gray-500">No reviews found.</p>
+          ) : (
+            <ul className="m-0 list-none space-y-3 p-0">
+              {customerReviews.map((review) => (
+                <li key={review.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-slate-900">★ {review.rating}/5</strong>
+                    <span className="text-xs text-slate-500">{review.date}</span>
+                  </div>
+                  <p className="mt-1.5 mb-0 text-slate-700">{review.comment}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
+          <h2 className="m-0 mb-1 text-lg font-extrabold text-gray-900">
+            Questions ({customerQuestions.length})
+          </h2>
+          <p className="m-0 mb-4 text-[13px] text-gray-500">Product questions submitted by this customer.</p>
+          {customerQuestions.length === 0 ? (
+            <p className="text-sm text-gray-500">No questions found.</p>
+          ) : (
+            <ul className="m-0 list-none space-y-3 p-0">
+              {customerQuestions.map((q) => (
+                <li key={q.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm">
+                  <p className="m-0 font-semibold text-slate-900">{q.question}</p>
+                  <p className="mt-1 mb-0 text-xs text-slate-600">
+                    {q.answer ? `Answer: ${q.answer}` : "Awaiting answer"}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Customer Activity History */}
+      <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
+        <h2 className="m-0 mb-1 text-lg font-extrabold text-gray-900">
+          Customer Activity History ({customerActivity.length})
+        </h2>
+        <p className="m-0 mb-4 text-[13px] text-gray-500">
+          Lifecycle changes recorded in the store audit log.
+        </p>
+        {customerActivity.length === 0 ? (
+          <p className="text-sm text-gray-500">No lifecycle activity recorded for this customer.</p>
+        ) : (
+          <ul className="m-0 list-none space-y-2.5 p-0">
+            {customerActivity.map((log) => (
+              <li key={log.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+                <div>
+                  <strong className="text-slate-900">{getActionLabel(log.action)}</strong>
+                  <p className="m-0 text-xs text-slate-600">{log.description}</p>
+                </div>
+                <span className="text-xs text-slate-500">
+                  {formatStoreDate(log.timestamp, settings, log.timestamp)}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
     </div>

@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { Link } from "react-router-dom";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
-import { getSafeImage } from "../utils/variantUtils";
+import ProductImage from "./ProductImage";
 import {
   buildInvoiceStoreInfo,
   formatCurrency,
@@ -239,10 +239,10 @@ function OrderInvoice({ order, backTo = "/orders", backLabel = "← Back to Orde
                     <tr key={item.key}>
                       <td>
                         <div className="invoice-product-cell">
-                          <img
-                            src={getSafeImage(item.image)}
+                          <ProductImage
+                            src={item.image}
                             alt={item.name}
-                            className="invoice-product-thumb"
+                            className="invoice-product-thumb product-image-surface"
                           />
                           <div>
                             <div className="invoice-product-name">

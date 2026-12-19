@@ -1,6 +1,7 @@
 import { useContext, useMemo, useState } from "react";
 import {
   ADMIN_ACTION_BUTTON_CLASSES,
+  ADMIN_ACTION_DELETE_CLASSES,
   ADMIN_ACTION_VIEW_CLASSES,
   ADMIN_CLEAR_FILTERS_BUTTON_CLASSES,
   ADMIN_CLEAR_SEARCH_BUTTON_CLASSES,
@@ -9,11 +10,16 @@ import {
 import { Link } from "react-router-dom";
 import { AuthContext } from "../contexts/authContext";
 import { OrderContext } from "../contexts/orderContext";
+import { ReviewContext } from "../contexts/reviewContext";
+import { QuestionContext } from "../contexts/questionContext";
 import { StoreSettingsContext } from "../contexts/storeSettingsContext";
 import {
   buildCustomerDirectory,
+  canPermanentlyDeleteCustomer,
+  CUSTOMER_LIFECYCLE_STATES,
   filterAndSortCustomers,
 } from "../utils/customerUtils";
+import { hasPermission, PERMISSIONS } from "../utils/rolePermissions";
 import { formatCurrency } from "../utils/invoiceUtils";
 import {
   formatStoreDate,
@@ -28,11 +34,30 @@ const getInitials = (name) => {
 };
 
 function AdminCustomers() {
-  const { users = [] } = useContext(AuthContext);
+  const {
+    user: currentUser,
+    users = [],
+    customerLifecycle,
+    deactivateCustomer,
+    reactivateCustomer,
+    archiveCustomer,
+    restoreCustomer,
+    deleteCustomer,
+  } = useContext(AuthContext);
   const { orders = [] } = useContext(OrderContext);
+  const { allReviews = [] } = useContext(ReviewContext) || {};
+  const { questions = [] } = useContext(QuestionContext) || {};
   const storeSettingsContext = useContext(StoreSettingsContext);
   const settings = normalizeStoreSettings(storeSettingsContext?.settings);
   const currencySymbol = settings.currencySymbol;
+  const canManageCustomers = hasPermission(
+    currentUser,
+    PERMISSIONS.MANAGE_CUSTOMERS
+  );
+  const canDeleteCustomers = hasPermission(
+    currentUser,
+    PERMISSIONS.DELETE_CUSTOMERS
+  );
 
   const amountWithoutSymbol = (amount) => {
     const formatted = formatCurrency(amount, settings);
@@ -55,24 +80,29 @@ function AdminCustomers() {
   };
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [lifecycleFilter, setLifecycleFilter] = useState(
+    CUSTOMER_LIFECYCLE_STATES.ACTIVE
+  );
   const [orderFilter, setOrderFilter] = useState("all");
   const [spendingFilter, setSpendingFilter] = useState("all");
   const [sortBy, setSortBy] = useState("newest");
+  const [feedback, setFeedback] = useState(null);
 
   const directory = useMemo(
-    () => buildCustomerDirectory(users, orders),
-    [users, orders]
+    () => buildCustomerDirectory(users, orders, customerLifecycle),
+    [users, orders, customerLifecycle]
   );
 
   const filteredCustomers = useMemo(
     () =>
       filterAndSortCustomers(directory, {
         searchQuery,
+        lifecycleFilter,
         orderFilter,
         spendingFilter,
         sortBy,
       }),
-    [directory, searchQuery, orderFilter, spendingFilter, sortBy]
+    [directory, searchQuery, lifecycleFilter, orderFilter, spendingFilter, sortBy]
   );
 
   const summary = useMemo(() => {
@@ -80,25 +110,101 @@ function AdminCustomers() {
     const registeredCustomers = directory.filter((c) => c.isRegistered).length;
     const activeBuyers = directory.filter((c) => c.activeOrders > 0).length;
     const totalSpending = directory.reduce((sum, c) => sum + c.totalSpent, 0);
+    const activeCount = directory.filter(
+      (c) => c.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ACTIVE
+    ).length;
+    const deactivatedCount = directory.filter(
+      (c) => c.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.DEACTIVATED
+    ).length;
+    const archivedCount = directory.filter(
+      (c) => c.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ARCHIVED
+    ).length;
     return {
       totalCustomers,
       registeredCustomers,
       activeBuyers,
       totalSpending,
+      activeCount,
+      deactivatedCount,
+      archivedCount,
     };
   }, [directory]);
 
   const hasActiveFilters =
     searchQuery.trim() !== "" ||
+    lifecycleFilter !== CUSTOMER_LIFECYCLE_STATES.ACTIVE ||
     orderFilter !== "all" ||
     spendingFilter !== "all" ||
     sortBy !== "newest";
 
   const handleClearFilters = () => {
     setSearchQuery("");
+    setLifecycleFilter(CUSTOMER_LIFECYCLE_STATES.ACTIVE);
     setOrderFilter("all");
     setSpendingFilter("all");
     setSortBy("newest");
+  };
+
+  const handleLifecycleAction = (customer, action) => {
+    const labelMap = {
+      deactivate: `Deactivate ${customer.name}? They will no longer be able to sign in or place new orders, while historical records remain intact.`,
+      reactivate: `Reactivate ${customer.name}? They will regain storefront sign-in and checkout access.`,
+      archive: `Archive ${customer.name}? They will be hidden from the default active customer list while preserving all historical orders and invoices.`,
+      restore: `Restore ${customer.name} to the active customer list?`,
+    };
+    if (
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function" &&
+      !window.confirm(labelMap[action])
+    ) {
+      return;
+    }
+
+    const handlers = {
+      deactivate: deactivateCustomer,
+      reactivate: reactivateCustomer,
+      archive: archiveCustomer,
+      restore: restoreCustomer,
+    };
+    const result = handlers[action]?.(customer.email);
+    setFeedback({
+      type: result?.success ? "success" : "error",
+      message: result?.message || "Customer lifecycle action failed.",
+    });
+  };
+
+  const handleDeleteCustomer = (customer) => {
+    const guard = canPermanentlyDeleteCustomer(customer, orders, {
+      reviews: allReviews,
+      questions,
+    });
+    if (!guard.allowed) {
+      setFeedback({
+        type: "error",
+        message: guard.reason,
+      });
+      return;
+    }
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function" &&
+      !window.confirm(
+        `Permanently delete ${customer.name} (${customer.email})? This action cannot be undone.`
+      )
+    ) {
+      return;
+    }
+
+    const result = deleteCustomer(customer.email, {
+      orders,
+      reviews: allReviews,
+      questions,
+    });
+    setFeedback({
+      type: result?.success ? "success" : "error",
+      message: result?.message || "Could not permanently delete customer.",
+    });
   };
 
   return (
@@ -156,14 +262,48 @@ function AdminCustomers() {
       </div>
 
       {/* Customers Directory Card */}
+      {feedback && (
+        <div
+          role={feedback.type === "error" ? "alert" : "status"}
+          className={`mb-5 rounded-xl border px-4 py-3 text-sm font-semibold ${
+            feedback.type === "error"
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-emerald-200 bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {feedback.message}
+        </div>
+      )}
+
       <div className="products-table-card overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)] transition-colors hover:border-gray-300">
         <div className="products-table-header flex flex-col gap-[18px] border-b border-slate-100 px-7 py-[22px] max-[768px]:px-5 max-[768px]:py-[18px]">
           <div className="table-title-wrap flex flex-wrap items-center justify-between gap-3">
             <h2 className="m-0 text-lg font-extrabold tracking-[-0.02em] text-gray-900">Customer Directory</h2>
-            <span className="table-count-badge rounded-full border border-gray-200 bg-gray-100 px-3 py-[5px] text-xs font-semibold text-gray-600">
-              Showing {filteredCustomers.length} of {directory.length}{" "}
-              {directory.length === 1 ? "customer" : "customers"}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { key: CUSTOMER_LIFECYCLE_STATES.ACTIVE, label: `Active (${summary.activeCount})` },
+                { key: CUSTOMER_LIFECYCLE_STATES.DEACTIVATED, label: `Deactivated (${summary.deactivatedCount})` },
+                { key: CUSTOMER_LIFECYCLE_STATES.ARCHIVED, label: `Archived (${summary.archivedCount})` },
+                { key: "all", label: `All (${summary.totalCustomers})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-pressed={lifecycleFilter === tab.key}
+                  onClick={() => setLifecycleFilter(tab.key)}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                    lifecycleFilter === tab.key
+                      ? "border-blue-600 bg-blue-600 text-white"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+              <span className="table-count-badge rounded-full border border-gray-200 bg-gray-100 px-3 py-[5px] text-xs font-semibold text-gray-600">
+                Showing {filteredCustomers.length} of {directory.length}
+              </span>
+            </div>
           </div>
 
           <div className="products-toolbar flex flex-wrap items-center gap-3 max-[768px]:flex-col max-[768px]:items-stretch">
@@ -174,10 +314,10 @@ function AdminCustomers() {
               <input
                 type="text"
                 className="toolbar-search-input w-full rounded-[10px] border-[1.5px] border-gray-200 bg-gray-50 py-[9px] pr-[34px] pl-9 text-[13px] text-gray-900 transition-all focus:border-blue-600 focus:bg-white focus:outline-none focus:shadow-[0_0_0_3px_rgba(37,99,235,0.12)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-500"
-                placeholder="Search by customer name or email..."
+                placeholder="Search by customer name, email, or phone..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search customers by name or email"
+                aria-label="Search customers by name, email, or phone"
               />
               {searchQuery && (
                 <button
@@ -366,12 +506,69 @@ function AdminCustomers() {
                     </td>
 
                     <td>
-                      <Link
-                        to={`/admin/customers/${encodeURIComponent(customer.email)}`}
-                        className={`admin-action-btn view-btn ${ADMIN_ACTION_BUTTON_CLASSES} ${ADMIN_ACTION_VIEW_CLASSES}`}
-                      >
-                        View Details →
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          to={`/admin/customers/${encodeURIComponent(customer.email)}`}
+                          className={`admin-action-btn view-btn ${ADMIN_ACTION_BUTTON_CLASSES} ${ADMIN_ACTION_VIEW_CLASSES}`}
+                        >
+                          View Details →
+                        </Link>
+                        {canManageCustomers &&
+                          customer.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ACTIVE && (
+                            <button
+                              type="button"
+                              className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100`}
+                              onClick={() => handleLifecycleAction(customer, "deactivate")}
+                            >
+                              Deactivate
+                            </button>
+                          )}
+                        {canManageCustomers &&
+                          customer.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.DEACTIVATED && (
+                            <button
+                              type="button"
+                              className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}
+                              onClick={() => handleLifecycleAction(customer, "reactivate")}
+                            >
+                              Reactivate
+                            </button>
+                          )}
+                        {canManageCustomers &&
+                          customer.lifecycleStatus !== CUSTOMER_LIFECYCLE_STATES.ARCHIVED && (
+                            <button
+                              type="button"
+                              className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-slate-200 bg-white text-slate-700 hover:bg-slate-100`}
+                              onClick={() => handleLifecycleAction(customer, "archive")}
+                            >
+                              Archive
+                            </button>
+                          )}
+                        {canManageCustomers &&
+                          customer.lifecycleStatus === CUSTOMER_LIFECYCLE_STATES.ARCHIVED && (
+                            <button
+                              type="button"
+                              className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}
+                              onClick={() => handleLifecycleAction(customer, "restore")}
+                            >
+                              Restore
+                            </button>
+                          )}
+                        {canDeleteCustomers && (
+                          <button
+                            type="button"
+                            className={`admin-action-btn ${ADMIN_ACTION_BUTTON_CLASSES} ${ADMIN_ACTION_DELETE_CLASSES}`}
+                            onClick={() => handleDeleteCustomer(customer)}
+                            title={
+                              canPermanentlyDeleteCustomer(customer, orders, {
+                                reviews: allReviews,
+                                questions,
+                              }).reason || "Permanently delete customer"
+                            }
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
